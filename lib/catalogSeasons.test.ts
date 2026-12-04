@@ -55,6 +55,21 @@ describe('catalog season discovery', () => {
     expect(calls[0].searchParams.get('pass_kind')).toBe('eq.team')
   })
 
+  it('lists CBB 2026–27 separately from the prior season using catalog end-years', async () => {
+    catalog([
+      { season_year: 2027, season_label: '2026-27' },
+      { season_year: 2026, season_label: '2025-26' },
+    ])
+
+    expect(await listCatalogSeasonYears({ sport: 'CBB' })).toEqual({
+      storageConfigured: true,
+      seasonYears: [
+        { seasonYear: 2027, seasonLabel: '2026-27' },
+        { seasonYear: 2026, seasonLabel: '2025-26' },
+      ],
+    })
+  })
+
   it('stops a non-advancing page instead of hanging the season picker', async () => {
     let calls = 0
     vi.stubGlobal('fetch', async () => {

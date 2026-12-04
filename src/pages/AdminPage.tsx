@@ -46,10 +46,7 @@ import {
   type ShopCrawlResumeCursor,
 } from '../lib/shopCrawlClient'
 import {
-  CURRENT_SPLIT_SEASON_END_YEAR,
-  CURRENT_SPLIT_SEASON_END_YEAR_SPORTS,
-  CURRENT_SPLIT_SEASON_START_YEAR,
-  CURRENT_SPLIT_SEASON_START_YEAR_SPORTS,
+  SHOP_CRAWL_SEASON_PRESETS,
   EVENT_TYPE_LABELS,
   LIVE_SHOP_CRAWL_SPORTS,
   type CatalogImportResponse,
@@ -1098,38 +1095,26 @@ export default function AdminPage() {
             </label>
           </div>
           <div className="button-row shop-crawl-presets" aria-label="Season presets">
-            <button
-              className="button"
-              type="button"
-              disabled={shopCrawlBusy}
-              onClick={() =>
-                setShopCrawl((current) => ({
-                  ...current,
-                  seasons: CURRENT_SPLIT_SEASON_START_YEAR,
-                  sports: [...CURRENT_SPLIT_SEASON_START_YEAR_SPORTS],
-                  includeUfc: false,
-                }))
-              }
-            >
-              2026–27 · CFB + NFL + FC
-            </button>
-            <button
-              className="button"
-              type="button"
-              disabled={shopCrawlBusy}
-              onClick={() =>
-                setShopCrawl((current) => ({
-                  ...current,
-                  seasons: CURRENT_SPLIT_SEASON_END_YEAR,
-                  sports: [...CURRENT_SPLIT_SEASON_END_YEAR_SPORTS],
-                  includeUfc: false,
-                }))
-              }
-            >
-              2026–27 · NBA + NHL
-            </button>
+            {SHOP_CRAWL_SEASON_PRESETS.map(({ label, year, sports }) => (
+              <button
+                key={label}
+                className="button"
+                type="button"
+                disabled={shopCrawlBusy}
+                onClick={() =>
+                  setShopCrawl((current) => ({
+                    ...current,
+                    seasons: year,
+                    sports: [...sports],
+                    includeUfc: false,
+                  }))
+                }
+              >
+                {label}
+              </button>
+            ))}
           </div>
-          <p className="shop-crawl-hint">2026–27: NFL, CFB and FC use 2026; NBA and NHL use 2027.</p>
+          <p className="shop-crawl-hint">For 2026–27, use 2026 for NFL, CFB and FC, and 2027 for NBA, NHL and CBB.</p>
           <fieldset className="shop-crawl-sports">
             <legend>Sports</legend>
             <div className="shop-crawl-sport-options">

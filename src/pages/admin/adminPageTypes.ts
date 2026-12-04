@@ -101,10 +101,11 @@ export const LIVE_SHOP_CRAWL_SPORTS = [
   { label: 'FC', value: 'soccer' },
 ] as const
 
-export const CURRENT_SPLIT_SEASON_START_YEAR = '2026'
-export const CURRENT_SPLIT_SEASON_START_YEAR_SPORTS = ['nfl', 'ncaaf', 'soccer'] as const
-export const CURRENT_SPLIT_SEASON_END_YEAR = '2027'
-export const CURRENT_SPLIT_SEASON_END_YEAR_SPORTS = ['nba', 'nhl'] as const
+export const SHOP_CRAWL_SEASON_PRESETS = [
+  { label: '2026–27 · CFB + NFL + FC', year: '2026', sports: ['nfl', 'ncaaf', 'soccer'] },
+  { label: '2026–27 · NBA + NHL', year: '2027', sports: ['nba', 'nhl'] },
+  { label: '2026–27 · CBB', year: '2027', sports: ['ncaam'] },
+] as const
 
 export const EVENT_TYPE_LABELS: Record<AdminEvent['type'], string> = {
   import_complete: 'Import complete',

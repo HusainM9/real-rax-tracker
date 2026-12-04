@@ -2444,7 +2444,7 @@ export default function OptimizationPage() {
         <CatalogSearchPanel
           embedded
           sectionId="catalog-search-panel"
-          description="Analyze one pass, bundle several, or save to your plan. Catalog imports support 2026–27 CFB, NFL, and FC passes."
+          description="Analyze one pass, bundle several, or save to your plan. Available seasons depend on the passes saved in the catalog."
           passKind="player"
           actionLabel="Analyze solo"
           bundleActionLabel="Add to bundle"

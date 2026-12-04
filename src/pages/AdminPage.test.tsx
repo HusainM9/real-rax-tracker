@@ -42,6 +42,25 @@ it('opens on saved errors, pins confirmed Real500 separately, and defers all oth
   expect(container.textContent).toContain('Event log')
   expect(mocks.fetch.mock.calls.some(call => call[0].startsWith('/api/admin/events'))).toBe(true)
 })
+
+it('sets up a CBB-only 2026–27 crawl without starting it', async () => {
+  await render()
+  await click('Catalog')
+  const panelToggle = container.querySelector<HTMLButtonElement>('#admin-view-catalog .collapsible-toggle')!
+  await act(async () => panelToggle.click())
+  await click('2026–27 · CBB')
+
+  const setup = container.querySelector('.shop-crawl-scope')!
+  expect(setup.querySelector('input')?.value).toBe('2027')
+  const selectedSports = () => [...setup.querySelectorAll('fieldset.shop-crawl-sports input:checked')]
+    .map(input => input.closest('label')?.textContent?.trim())
+  expect(selectedSports()).toEqual(['CBB'])
+
+  await click('2026–27 · NBA + NHL')
+  expect(selectedSports()).toEqual(['NBA', 'NHL'])
+  expect(mocks.fetch.mock.calls.some(([url]) => url.includes('shop-earnings-crawl'))).toBe(false)
+})
+
 it('submits filters across stored history, supports continuation, and keeps unknown data honest on a failed read', async () => {
   history.partialSearch = true; history.nextCursor = '1002:1000:1002'; history.events = []
   await render()
