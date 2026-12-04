@@ -54,7 +54,7 @@ async function handler(request: Request): Promise<Response> {
       publicCacheNamespace: `marketplace:${session.username}:${Date.now()}`,
     }
     const scan = await scanMarketplaceAlerts({ owner: session.username, rules, context })
-    const pending = await readPendingMarketplaceNotifications(session.username)
+    const pending = await readPendingMarketplaceNotifications(session.username, { matches: scan.matches, rules })
     let delivery: Awaited<ReturnType<typeof deliverMarketplaceNotifications>> = {
       configured: false,
       channel: null,

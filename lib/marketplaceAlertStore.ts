@@ -309,28 +309,45 @@ export async function readMarketplaceScanLog(
 
 export async function readPendingMarketplaceNotifications(
   owner: string,
+  scan: { matches: MarketplaceAlertNotification[]; rules: MarketplaceAlertRule[] },
   limit = 25,
 ): Promise<MarketplaceAlertNotification[]> {
-  if (!marketplaceAlertStorageConfigured()) return []
-  const ids = (await kv.smembers(pendingIdsKey(owner))).slice(0, Math.max(0, limit))
-  if (ids.length === 0) return []
+  if (!marketplaceAlertStorageConfigured() || limit <= 0) return []
+  const pendingIds = await kv.smembers(pendingIdsKey(owner))
+  if (pendingIds.length === 0) return []
+
+  const matches = new Map(scan.matches.map((notification) => [notification.id, notification]))
+  const matchingIds = pendingIds.filter((id) => matches.has(id))
+  const currentRules = matchingIds.length > 0 ? await readMarketplaceAlertRules(owner) : []
+  const scannedRules = new Map(scan.rules.map((rule) => [rule.id, JSON.stringify(rule)]))
+  const verifiedRules = new Set(currentRules.filter((rule) => (
+    rule.enabled && scannedRules.get(rule.id) === JSON.stringify(rule)
+  )).map((rule) => rule.id))
+  const now = Date.now()
+  const eligibleIds = matchingIds.filter((id) => {
+    const match = matches.get(id)!
+    return verifiedRules.has(match.ruleId) && !(match.endsAt && Date.parse(match.endsAt) <= now)
+  })
+
+  // Give confirmed matches the existing batch slots first. Inspect other IDs
+  // in the remaining slots so expired or missing queue entries still get pruned.
+  const eligible = new Set(eligibleIds)
+  const ids = eligibleIds.slice(0, limit)
+  if (ids.length < limit) {
+    ids.push(...pendingIds.filter((id) => !eligible.has(id)).slice(0, limit - ids.length))
+  }
   const storedValues = await kv.mget<Array<MarketplaceAlertNotification | string | null>>(
     ...ids.map((id) => pendingKey(owner, id)),
   )
   const pending: MarketplaceAlertNotification[] = []
   const staleIds: string[] = []
   for (const [index, id] of ids.entries()) {
-    const stored = storedValues[index]
-    if (!stored) {
+    const stored = parseNotification(storedValues[index])
+    if (stored?.id !== id) {
       staleIds.push(id)
       continue
     }
-    try {
-      const parsed = typeof stored === 'string' ? JSON.parse(stored) : stored
-      if (parsed && typeof parsed === 'object') pending.push(parsed as MarketplaceAlertNotification)
-    } catch {
-      staleIds.push(id)
-    }
+    if (eligible.has(id)) pending.push(matches.get(id)!)
   }
   if (staleIds.length > 0) await kv.srem(pendingIdsKey(owner), ...staleIds)
   return pending

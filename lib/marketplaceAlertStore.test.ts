@@ -284,15 +284,52 @@ describe('marketplace alert storage', () => {
   })
 
   it('queues new matches until successful external delivery', async () => {
+    const rules = await saveMarketplaceAlertRules('husain', [rule])
     await saveNewMarketplaceNotifications('husain', [notification])
-    expect(await readPendingMarketplaceNotifications('husain')).toEqual([notification])
+    expect(await readPendingMarketplaceNotifications('husain', { matches: [], rules })).toEqual([])
+    const scan = { matches: [notification], rules }
+    expect(await readPendingMarketplaceNotifications('husain', scan)).toEqual([notification])
 
     await markMarketplaceNotificationsDelivered('husain', [notification.id])
-    expect(await readPendingMarketplaceNotifications('husain')).toEqual([])
+    expect(await readPendingMarketplaceNotifications('husain', scan)).toEqual([])
     expect(await readMarketplaceNotifications('husain')).toEqual([notification])
   })
 
+  it('delivers current match details even when an older backlog fills the batch', async () => {
+    const rules = await saveMarketplaceAlertRules('husain', [rule])
+    const backlog = Array.from({ length: 25 }, (_, index) => ({
+      ...notification,
+      id: `rule-1:old-${index}`,
+      listingId: `old-${index}`,
+    }))
+    await saveNewMarketplaceNotifications('husain', [...backlog, notification])
+    const confirmed = { ...notification, price: 700, foundAt: '2026-10-12T10:00:00.000Z' }
+    await saveNewMarketplaceNotifications('husain', [confirmed])
+
+    expect(await readPendingMarketplaceNotifications('husain', { matches: [confirmed], rules })).toEqual([confirmed])
+  })
+
+  it.each(['edited', 'paused', 'removed'] as const)('holds matches if their rule was %s during the scan', async (change) => {
+    const rules = await saveMarketplaceAlertRules('husain', [rule])
+    await saveNewMarketplaceNotifications('husain', [notification])
+    const changedRule = change === 'edited' ? { ...rule, priceMax: 700 } : { ...rule, enabled: false }
+    await saveMarketplaceAlertRules('husain', change === 'removed' ? [] : [changedRule])
+
+    expect(await readPendingMarketplaceNotifications('husain', { matches: [notification], rules })).toEqual([])
+  })
+
+  it('does not deliver a confirmed match after the auction has ended', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-10-12T10:00:00.000Z'))
+    const rules = await saveMarketplaceAlertRules('husain', [rule])
+    const ended = { ...notification, endsAt: '2026-10-12T09:59:59.000Z' }
+    await saveNewMarketplaceNotifications('husain', [ended])
+
+    expect(await readPendingMarketplaceNotifications('husain', { matches: [ended], rules })).toEqual([])
+  })
+
   it('loads a pending delivery batch with one bulk read', async () => {
+    const rules = await saveMarketplaceAlertRules('husain', [rule])
     const notifications = Array.from({ length: 25 }, (_, index) => ({
       ...notification,
       id: `rule-1:pending-${index}`,
@@ -302,15 +339,15 @@ describe('marketplace alert storage', () => {
     calls.get.length = 0
     calls.mget.length = 0
 
-    expect(await readPendingMarketplaceNotifications('husain')).toHaveLength(25)
-    expect(calls.get).toEqual([])
+    expect(await readPendingMarketplaceNotifications('husain', { matches: notifications, rules })).toHaveLength(25)
+    expect(calls.get).toEqual(['rax:marketplace-alerts:rules:husain'])
     expect(calls.mget).toHaveLength(1)
   })
 
   it('cleans orphaned pending ids instead of returning invalid items', async () => {
     await saveNewMarketplaceNotifications('husain', [notification])
     values.delete(`rax:marketplace-alerts:pending:husain:${notification.id}`)
-    expect(await readPendingMarketplaceNotifications('husain')).toEqual([])
+    expect(await readPendingMarketplaceNotifications('husain', { matches: [], rules: [] })).toEqual([])
     expect(sets.get('rax:marketplace-alerts:pending-ids:husain')).toEqual(new Set())
   })
 
@@ -351,13 +388,16 @@ describe('marketplace alert storage', () => {
   })
 
   it('ignores a listing across rules and removes visible and pending matches', async () => {
+    const rules = await saveMarketplaceAlertRules('husain', [rule])
     const sameListingOtherRule = { ...notification, id: 'rule-2:listing-1', ruleId: 'rule-2' }
     const otherListing = { ...notification, id: 'rule-1:listing-2', listingId: 'listing-2' }
     await saveNewMarketplaceNotifications('husain', [notification, sameListingOtherRule, otherListing])
 
     expect(await ignoreMarketplaceListing('husain', 'listing-1')).toEqual([otherListing])
     expect(await readMarketplaceNotifications('husain')).toEqual([otherListing])
-    expect(await readPendingMarketplaceNotifications('husain')).toEqual([otherListing])
+    expect(await readPendingMarketplaceNotifications('husain', {
+      matches: [notification, sameListingOtherRule, otherListing], rules,
+    })).toEqual([otherListing])
 
     const newRuleMatch = { ...notification, id: 'rule-3:listing-1', ruleId: 'rule-3' }
     expect(await saveNewMarketplaceNotifications('husain', [newRuleMatch])).toEqual([])

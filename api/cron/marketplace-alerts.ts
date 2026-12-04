@@ -104,7 +104,7 @@ async function runMarketplaceScan(
         publicCacheNamespace: `marketplace-monitor:${startedAt}`,
       }
       const scan = await scanMarketplaceAlerts({ owner, rules, context, foundAt: startedAt })
-      const pending = await readPendingMarketplaceNotifications(owner)
+      const pending = await readPendingMarketplaceNotifications(owner, { matches: scan.matches, rules })
       let delivery: Awaited<ReturnType<typeof deliverMarketplaceNotifications>> = {
         configured: false,
         channel: null,

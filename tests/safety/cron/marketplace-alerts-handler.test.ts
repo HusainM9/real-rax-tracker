@@ -66,7 +66,7 @@ beforeEach(() => {
     configured: true, channel: 'discord', delivered: 1,
   })
   mocks.scanMarketplaceAlerts.mockReset().mockResolvedValue({
-    notifications: [{ id: 'notification-1' }], checkedListings: 10, requests: 1,
+    notifications: [{ id: 'notification-1' }], matches: [{ id: 'notification-1' }], checkedListings: 10, requests: 1,
     feedCoverage: [{ sport: 'nhl', season: 2027, entityId: 8478403, checkedListings: 10,
       requests: 1, matches: 1, returnedSeasons: [2027], rejected: false, incomplete: false }],
   })
@@ -115,6 +115,9 @@ describe('hosted marketplace monitor endpoint', () => {
     expect(mocks.markMarketplaceNotificationsDelivered).toHaveBeenCalledWith(
       'husain', ['notification-1'],
     )
+    expect(mocks.readPendingMarketplaceNotifications).toHaveBeenCalledWith('husain', {
+      matches: [{ id: 'notification-1' }], rules: [{ id: 'rule-1' }],
+    })
     expect(mocks.deliverMarketplaceNotifications).toHaveBeenCalledWith(expect.objectContaining({
       owner: 'husain',
       discordUserId: '123456789012345678',
@@ -186,7 +189,7 @@ describe('hosted marketplace monitor endpoint', () => {
     mocks.listMarketplaceAlertOwners.mockResolvedValue(['broken', 'working'])
     mocks.scanMarketplaceAlerts
       .mockRejectedValueOnce(new Error('Real rate limited this request'))
-      .mockResolvedValueOnce({ notifications: [], checkedListings: 8, requests: 1 })
+      .mockResolvedValueOnce({ notifications: [], matches: [], checkedListings: 8, requests: 1 })
     mocks.readPendingMarketplaceNotifications.mockResolvedValue([])
     mocks.deliverMarketplaceNotifications.mockResolvedValue({
       configured: false, channel: null, delivered: 0,

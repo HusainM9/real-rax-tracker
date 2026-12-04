@@ -53,6 +53,18 @@ beforeEach(() => {
 })
 
 describe('marketplace monitor', () => {
+  it('returns live matches for delivery even when they were already queued', async () => {
+    mocks.realGetJson.mockResolvedValue({ listings: [bulkListing] })
+    mocks.saveNewMarketplaceNotifications.mockResolvedValue([])
+
+    const result = await scanMarketplaceAlerts({
+      owner: 'fixture-user', rules: [{ ...baseRule, itemType: 'bulk' }], context,
+    })
+
+    expect(result.notifications).toEqual([])
+    expect(result.matches).toMatchObject([{ id: 'rule-1:bulk-1', price: 500 }])
+  })
+
   it('inherits the default price and rarity limits for Rare Jack Eichel target auctions', async () => {
     const eichelRule: MarketplaceAlertRule = {
       ...baseRule, sport: 'nhl', season: 2027, entityScope: 'ownedPlayers', itemType: 'bulk',

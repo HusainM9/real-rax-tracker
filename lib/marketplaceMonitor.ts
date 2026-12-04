@@ -220,6 +220,7 @@ export async function scanMarketplaceAlerts(options: {
   foundAt?: string
 }): Promise<{
   notifications: MarketplaceAlertNotification[]
+  matches: MarketplaceAlertNotification[]
   checkedListings: number
   requests: number
   failedRequests: number
@@ -252,6 +253,7 @@ export async function scanMarketplaceAlerts(options: {
   }
   return {
     notifications,
+    matches: unique,
     checkedListings: checked.size,
     requests,
     failedRequests: rejectedGroups,

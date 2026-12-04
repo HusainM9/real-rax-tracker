@@ -58,7 +58,7 @@ beforeEach(() => {
   mocks.readPendingMarketplaceNotifications.mockReset().mockResolvedValue([fresh])
   mocks.markMarketplaceNotificationsDelivered.mockReset().mockResolvedValue(undefined)
   mocks.scanMarketplaceAlerts.mockReset().mockResolvedValue({
-    notifications: [fresh], checkedListings: 10, requests: 2, failedRequests: 0, warning: null,
+    notifications: [fresh], matches: [fresh], checkedListings: 10, requests: 2, failedRequests: 0, warning: null,
   })
   mocks.deliverMarketplaceNotifications.mockReset().mockResolvedValue({
     configured: true, channel: 'discord_dm', delivered: 1,
@@ -125,6 +125,9 @@ describe('account marketplace scan endpoint', () => {
     expect(mocks.scanMarketplaceAlerts).toHaveBeenCalledWith(expect.objectContaining({
       owner: 'husain', rules: [rule],
     }))
+    expect(mocks.readPendingMarketplaceNotifications).toHaveBeenCalledWith('husain', {
+      matches: [fresh], rules: [rule],
+    })
     expect(mocks.saveMarketplaceScanStatus).toHaveBeenCalledWith(
       'husain', expect.objectContaining({ checkedListings: 10, newMatches: 1, delivered: 1 }), 'manual',
     )
