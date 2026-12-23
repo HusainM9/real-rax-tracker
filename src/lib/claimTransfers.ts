@@ -1,7 +1,8 @@
 import { catalogPassIdentityKey, parseSeasonYearFromExternalKey } from '../../lib/catalogPassIdentity'
-import type { PlayerCard, RaxTrackerData, Sport } from '../types/rax'
+import type { ClaimDayResult, PlayerCard, RaxTrackerData, Sport } from '../types/rax'
 import { computeClaimDayResults, GUARANTEED_CLAIMS_PER_SPORT } from './claimOptimizer'
 import { isTeamPass } from './passKind'
+import { normalizeRarityTier } from './rarityFilter'
 
 export const MAIN_CLAIM_ACCOUNT = 'main'
 export type ClaimTransferCollection = Pick<RaxTrackerData, 'cards' | 'performances' | 'settings'>
@@ -14,14 +15,16 @@ export type ClaimTransferInput = {
   automatic: boolean
   /** Maximum projected RAX Main may lose across the full automatic plan, including manual picks. */
   mainLossBudget?: number
-  autoSport?: Sport
+  autoSports?: readonly Sport[]
 }
 
+type SportRax = { guaranteed: number; pro: number; overlap: number }
 export type ClaimTransferResult = {
   accounts: { id: string; name: string; before: number; after: number }[]
   moves: { cardId: string; destination: string; fixed: boolean }[]
   conflicts: { cardId: string; destination: string }[]
   manualMainLoss: number
+  mainSports: { sport: Sport; before: SportRax; after: SportRax }[]
 }
 
 type Earnings = { day: string; amount: number }[]
@@ -53,6 +56,10 @@ type MoveProposal = {
 const BONUS_INDEX = GUARANTEED_CLAIMS_PER_SPORT
 const IMPROVEMENT_EPSILON = 1e-8
 
+export function isClaimTransferEligible(card: PlayerCard): boolean {
+  return normalizeRarityTier(card.rarityLabel ?? '') === 'Iconic' && !isTeamPass(card)
+}
+
 function passKeys(card: PlayerCard): string[] {
   const identity = catalogPassIdentityKey({
     name: card.name, sport: card.sport, seasonLabel: card.season,
@@ -81,6 +88,7 @@ function refreshBonus(day: ClaimDay, enabled: boolean) {
 
 function prepareAccount(
   id: string, name: string, collection: ClaimTransferCollection, mainPasses?: Map<string, Pass>,
+  results = computeClaimDayResults(collection),
 ): Account {
   const account: Account = {
     id, name, proEnabled: collection.settings.proBonusEnabled, days: new Map(),
@@ -89,10 +97,12 @@ function prepareAccount(
   for (const card of collection.cards) {
     const keys = passKeys(card)
     keys.forEach(key => account.held.add(key))
-    mainPasses?.set(card.id, { card, keys, earnings: [], overlap: 0, account })
+    if (mainPasses && isClaimTransferEligible(card)) {
+      mainPasses.set(card.id, { card, keys, earnings: [], overlap: 0, account })
+    }
   }
   // The existing claim engine supplies effective rarity, claim-day pooling, and UFC sums.
-  for (const result of computeClaimDayResults(collection)) {
+  for (const result of results) {
     const day: ClaimDay = { sports: new Map(), pro: 0, nextPro: 0 }
     for (const sport of result.sports) {
       const amounts = []
@@ -175,6 +185,21 @@ function projectedRax(account: Account): number {
   return total
 }
 
+function sportRaxTotals(days: ClaimDayResult[]): Map<Sport, SportRax> {
+  const totals = new Map<Sport, SportRax>()
+  for (const day of days) {
+    for (const sport of day.sports) {
+      const total = totals.get(sport.sport) ?? { guaranteed: 0, pro: 0, overlap: 0 }
+      const pro = day.proBonus?.card.sport === sport.sport ? day.totalProBonusRax : 0
+      total.guaranteed += sport.totalGuaranteedRax
+      total.pro += pro
+      total.overlap += Math.max(0, sport.totalOverlapRax - pro)
+      totals.set(sport.sport, total)
+    }
+  }
+  return totals
+}
+
 function scoreMove(
   pass: Pass, main: Account, alts: Account[], remainingBudget: number, revision: number, order: number,
 ): MoveProposal | undefined {
@@ -210,10 +235,11 @@ function insertMoveProposal(queue: MoveProposal[], proposal: MoveProposal) {
 }
 
 export function planClaimTransfers({
-  main, alts, destinations, automatic, mainLossBudget = 0, autoSport,
+  main, alts, destinations, automatic, mainLossBudget = 0, autoSports,
 }: ClaimTransferInput): ClaimTransferResult {
   const passes = new Map<string, Pass>()
-  const mainAccount = prepareAccount(MAIN_CLAIM_ACCOUNT, 'Main', main, passes)
+  const mainBefore = computeClaimDayResults(main)
+  const mainAccount = prepareAccount(MAIN_CLAIM_ACCOUNT, 'Main', main, passes, mainBefore)
   const accounts = [mainAccount, ...alts.map(alt => prepareAccount(alt.id, alt.name, alt.collection))]
   const accountById = new Map(accounts.map(account => [account.id, account]))
   const conflicts: ClaimTransferResult['conflicts'] = []
@@ -232,8 +258,9 @@ export function planClaimTransfers({
   const budget = Number.isFinite(mainLossBudget) && mainLossBudget >= 0 ? mainLossBudget : 0
   let remainingBudget = budget - manualMainLoss
   if (automatic && remainingBudget >= 0 && alts.length > 0) {
+    const selectedSports = autoSports ? new Set(autoSports) : undefined
     const eligible = [...passes.values()]
-      .filter(pass => pass.earnings.length > 0 && !destinations.has(pass.card.id) && (!autoSport || pass.card.sport === autoSport))
+      .filter(pass => pass.earnings.length > 0 && !destinations.has(pass.card.id) && (!selectedSports || selectedSports.has(pass.card.sport)))
       .sort((a, b) => b.overlap - a.overlap || a.card.name.localeCompare(b.card.name) || a.card.id.localeCompare(b.card.id))
     const altAccounts = accounts.slice(1)
     let revision = 0
@@ -259,6 +286,12 @@ export function planClaimTransfers({
     .filter(pass => pass.account !== mainAccount)
     .sort((a, b) => a.account.name.localeCompare(b.account.name) || a.card.name.localeCompare(b.card.name))
     .map(pass => ({ cardId: pass.card.id, destination: pass.account.id, fixed: destinations.has(pass.card.id) }))
+  const beforeBySport = sportRaxTotals(mainBefore)
+  // Use the shared engine for the breakdown so tied Pro bonuses are attributed to the same sport as on the calendar.
+  const movedIds = new Set(moves.map(move => move.cardId))
+  const afterBySport = moves.length ? sportRaxTotals(computeClaimDayResults({
+    ...main, cards: main.cards.filter(card => !movedIds.has(card.id)),
+  })) : beforeBySport
   return {
     accounts: accounts.map(account => ({
       id: account.id, name: account.name, before: account.before, after: projectedRax(account),
@@ -266,5 +299,8 @@ export function planClaimTransfers({
     moves,
     conflicts,
     manualMainLoss,
+    mainSports: [...beforeBySport].map(([sport, before]) => ({
+      sport, before, after: afterBySport.get(sport) ?? { guaranteed: 0, pro: 0, overlap: 0 },
+    })).sort((a, b) => b.before.overlap - a.before.overlap || a.sport.localeCompare(b.sport)),
   }
 }

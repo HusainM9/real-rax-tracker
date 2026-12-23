@@ -1,15 +1,15 @@
 import { expect, it } from 'vitest'
-import type { Sport } from '../types/rax'
+import type { PlayerCard, Sport } from '../types/rax'
 import { computeClaimDayResults } from './claimOptimizer'
 import { MAIN_CLAIM_ACCOUNT, planClaimTransfers, type ClaimTransferCollection, type ClaimTransferInput } from './claimTransfers'
 
-type FixturePass = { name: string; sport?: Sport; amounts: number[]; dates?: string[] }
+type FixturePass = { name: string; sport?: Sport; passKind?: PlayerCard['passKind']; amounts: number[]; dates?: string[] }
 
 function collection(passes: FixturePass[], proBonusEnabled = false): ClaimTransferCollection {
   return {
     settings: { savedUsername: '', proBonusEnabled },
-    cards: passes.map(({ name, sport = 'NBA' }) => ({
-      id: name, name, sport, season: '2025-26', notes: '', createdAt: '',
+    cards: passes.map(({ name, sport = 'NBA', passKind }) => ({
+      id: name, name, sport, passKind, rarityLabel: 'Iconic 1', season: '2025-26', notes: '', createdAt: '',
     })),
     performances: passes.flatMap(({ name, amounts, dates }) => amounts.map((raxEarned, index) => ({
       id: `${name}-${index}`, cardId: name, claimDay: dates?.[index] ?? `2025-01-0${index + 1}`,
@@ -49,10 +49,33 @@ it('protects Main Pro while taking every beneficial surplus move, and can focus 
   const result = planClaimTransfers(input)
   expect(result.moves.map(move => move.cardId)).toEqual(['NBA 80', 'NBA 90', 'NHL 85', 'NHL 92'])
   expect(result.accounts[0]).toMatchObject({ before: 532, after: 532 })
+  expect(result.mainSports).toContainEqual({
+    sport: 'NBA', before: { guaranteed: 230, pro: 105, overlap: 170 }, after: { guaranteed: 230, pro: 105, overlap: 0 },
+  })
 
-  const focused = planClaimTransfers({ ...input, autoSport: 'NBA' })
+  const focused = planClaimTransfers({ ...input, autoSports: ['NBA'] })
   expect(focused.moves.map(move => move.cardId)).toEqual(['NBA 80', 'NBA 90'])
   expect(focused.accounts[0]?.after).toBe(532)
+})
+
+it('excludes team passes from manual and auto moves while keeping team RAX and UFC fighters in the model', () => {
+  const main = collection([
+    { name: 'LAL Lakers', amounts: [100] }, { name: 'Lead Guard', amounts: [90] },
+    { name: 'Seattle', passKind: 'team', amounts: [80] }, { name: 'Reserve Guard', amounts: [70] },
+    { name: 'Fighter One', sport: 'UFC', passKind: 'team', amounts: [100] },
+    { name: 'Fighter Two', sport: 'UFC', passKind: 'team', amounts: [90] },
+    { name: 'Fighter Three', sport: 'UFC', passKind: 'team', amounts: [80] },
+  ])
+  const alt = collection([{ name: 'BOS Celtics', passKind: 'team', amounts: [110] }])
+  const input: ClaimTransferInput = { main, alts: [{ id: 'alt', name: 'Alt', collection: alt }],
+    destinations: new Map([['LAL Lakers', 'alt'], ['Seattle', 'alt']]), automatic: true }
+  expect(planClaimTransfers({ ...input, automatic: false }).moves).toEqual([])
+  const plan = planClaimTransfers(input)
+  expect(plan.moves.map(move => move.cardId)).toEqual(['Fighter Three', 'Reserve Guard'])
+  expect(plan.accounts.map(account => [account.before, account.after])).toEqual([[380, 380], [110, 260]])
+  expect(plan.mainSports).toContainEqual({
+    sport: 'NBA', before: { guaranteed: 190, pro: 0, overlap: 150 }, after: { guaranteed: 190, pro: 0, overlap: 80 },
+  })
 })
 
 it('keeps a pass that would cost Main on one day even when it has excess on another', () => {

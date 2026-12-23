@@ -51,6 +51,11 @@ function enterBudget(value: string) {
   input.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
+function sportChoice(group: string, label: string) {
+  const checklist = [...container.querySelectorAll('fieldset')].find(element => element.querySelector('legend')?.textContent === group)!
+  return [...checklist.querySelectorAll('label')].find(element => element.textContent?.trim() === label)!.querySelector('input')!
+}
+
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   vi.stubGlobal('Worker', TestWorker)
@@ -157,36 +162,66 @@ it('uses saved Packs accounts once as soon as they load and can exclude and rest
   expect(data.packAccountTemplates).toHaveLength(3)
 })
 
-it('limits moves and the picker to Iconic passes while all rarities still compete for claims', async () => {
-  const labels = ['Iconic 2', 'Legendary 4', 'Iconic 3', 'Epic 1']
-  data = { ...data, cards: data.cards.map((card, index) => ({ ...card, rarityLabel: labels[index] })) }
+it('limits moves and the picker to Iconic players while team and lower-rarity passes still count', async () => {
+  const labels = ['Iconic 2', 'Legendary 4', 'Iconic 3', 'Iconic 1']
+  data = { ...data, cards: data.cards.map((card, index) => ({
+    ...card, rarityLabel: labels[index], passKind: index === 3 ? 'team' : 'player',
+  })) }
   await act(async () => root.render(<MemoryRouter><ClaimTransfersPage /></MemoryRouter>))
   expect(container.querySelectorAll('.claim-transfer-choices input')).toHaveLength(2)
   expect(choice('Keep Beta on main')).toBeNull()
   expect(choice('Keep Delta on main')).toBeNull()
   await act(async () => choice('Keep Alpha on main').click())
   await act(async () => button('Find moves automatically').click())
-  expect(Object.fromEntries(requests[0]!.destinations)).toEqual({ Alpha: 'main', Beta: 'main', Delta: 'main' })
+  expect(Object.fromEntries(requests[0]!.destinations)).toEqual({ Alpha: 'main' })
   expect(requests[0]?.main.cards).toHaveLength(4)
   expect(container.querySelector('.claim-transfer-moves')?.textContent).toContain('Gamma')
   expect(container.querySelector('.claim-transfer-moves')?.textContent).not.toMatch(/Alpha|Beta|Delta/)
   expect(container.querySelector('.claim-transfer-summary')?.textContent).toContain('Combined before190 RAX')
 })
 
-it('ships with zero Main RAX loss and can run auto for a specific sport and budget', async () => {
+it('ships with zero Main RAX loss and uses all checked sports for auto', async () => {
+  data = { ...data, cards: [
+    ...data.cards,
+    { ...data.cards[0]!, id: 'hockey', name: 'Hockey Player', sport: 'NHL' },
+    { ...data.cards[0]!, id: 'football', name: 'Football Player', sport: 'NFL' },
+  ] }
+  await act(async () => root.render(<MemoryRouter><ClaimTransfersPage /></MemoryRouter>))
   const budget = container.querySelector<HTMLInputElement>('input[type="number"]')!
-  const sport = [...container.querySelectorAll('label')].find(label => label.textContent?.startsWith('Sport for auto'))!.querySelector('select')!
   expect(budget.value).toBe('0')
+  expect(sportChoice('Sports for auto', 'All sports').checked).toBe(true)
   await act(async () => enterBudget('-1'))
   expect(button('Find moves automatically').disabled).toBe(true)
   await act(async () => {
     enterBudget('15')
-    sport.value = 'NBA'
-    sport.dispatchEvent(new Event('change', { bubbles: true }))
+    sportChoice('Sports for auto', 'NFL').click()
   })
+  expect(sportChoice('Sports for auto', 'All sports').indeterminate).toBe(true)
+  expect(sportChoice('Sports in list', 'NFL').checked).toBe(true)
   await act(async () => button('Find moves automatically').click())
-  expect(requests[0]).toMatchObject({ mainLossBudget: 15, autoSport: 'NBA' })
+  expect(requests[0]).toMatchObject({ mainLossBudget: 15, autoSports: ['NBA', 'NHL'] })
   expect(container.querySelector('.claim-transfer-moves')?.textContent).toContain('2 moves from main')
+})
+
+it('groups automatic moves by destination and shows the Main overlap before and after', async () => {
+  const extras = [60, 50, 40].map(raxEarned => ({
+    ...data.cards[0]!, id: `extra-${raxEarned}`, name: `Extra ${raxEarned}`,
+  }))
+  data = { ...data, cards: [...data.cards, ...extras],
+    performances: [...data.performances, ...extras.map((card, index) => ({
+      ...data.performances[0]!, id: card.id, cardId: card.id, raxEarned: 60 - index * 10,
+    }))],
+    packAccountTemplates: [{ id: 'first', name: 'First roster', username: 'first-alt', opensPacks: true }],
+  }
+  await act(async () => root.render(<MemoryRouter><ClaimTransfersPage /></MemoryRouter>))
+  await act(async () => button('Find moves automatically').click())
+  const first = container.querySelector('[aria-label="Automatic moves to First roster"]')!
+  const second = container.querySelector('[aria-label="Automatic moves to Second roster"]')!
+  expect(first.textContent).toMatch(/Delta.*Gamma/)
+  expect(first.textContent).not.toContain('Extra')
+  expect(second.textContent).toMatch(/Extra 50.*Extra 60/)
+  expect(second.textContent).not.toContain('Gamma')
+  expect(container.querySelector('table[aria-label="Main RAX by sport before and after"]')?.textContent).toContain('300 → 40')
 })
 
 it('applies the selected action to matches across pages while preserving filtered-out choices', async () => {
@@ -216,7 +251,7 @@ it('applies the selected action to matches across pages while preserving filtere
   await act(async () => button('Preview manual moves').click())
   expect(requests[0]?.destinations.get('reserve-32')).toBe(requests[0]?.alts[0]?.id)
   expect(requests[0]?.destinations.get('hidden')).toBe('main')
-  expect(requests[0]?.destinations.get('legendary')).toBe('main')
+  expect(requests[0]?.destinations.has('legendary')).toBe(false)
   await act(async () => button('Clear matching assignments').click())
   expect(button('Preview manual moves').disabled).toBe(true)
   await act(async () => chooseAction('Keep on main'))

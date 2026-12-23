@@ -1,21 +1,22 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
+import ClaimSportChecklist from '../components/ClaimSportChecklist'
+import ClaimTransferOverview, { claimPassMeta } from '../components/ClaimTransferOverview'
 import { useRaxData } from '../context/RaxDataContext'
 import { claimMainPassKey } from '../lib/claimMainPasses'
 import { claimAccountsFromPacks } from '../lib/claimPackAccounts'
 import { monthDayKeyFromClaimDay } from '../lib/claimDayKey'
 import {
+  isClaimTransferEligible,
   MAIN_CLAIM_ACCOUNT,
   type ClaimTransferAlt,
   type ClaimTransferCollection,
   type ClaimTransferInput,
   type ClaimTransferResult,
 } from '../lib/claimTransfers'
-import { cardRarityTier, matchesCardSearch } from '../lib/cardSort'
-import { formatRax } from '../lib/format'
+import { matchesCardSearch } from '../lib/cardSort'
 import { createId } from '../lib/id'
 import { packUsernameKey } from '../lib/packTracker'
-import { formatSignedRax } from '../lib/removeCardAnalysis'
 import { importTrackerData } from '../lib/storage'
 import { SPORTS, type PlayerCard, type Sport } from '../types/rax'
 import './ClaimTransfersPage.css'
@@ -25,10 +26,6 @@ const ALLOW_AUTO = 'allow-auto'
 
 const EMPTY_ALT: ClaimTransferCollection = {
   cards: [], performances: [], settings: { savedUsername: '', proBonusEnabled: false },
-}
-
-function passMeta(card: PlayerCard) {
-  return [card.sport, card.season, card.rarityLabel].filter(Boolean).join(' · ')
 }
 
 function readAltBackup(json: string): ClaimTransferCollection {
@@ -49,9 +46,9 @@ export default function ClaimTransfersPage() {
   const [passChoices, setPassChoices] = useState(new Map<string, string>())
   const [selectedAction, setSelectedAction] = useState(MAIN_CLAIM_ACCOUNT)
   const [lossBudgetInput, setLossBudgetInput] = useState('0')
-  const [autoSport, setAutoSport] = useState<Sport | ''>('')
+  const [autoSports, setAutoSports] = useState<ReadonlySet<Sport> | null>(null)
   const [search, setSearch] = useState('')
-  const [sport, setSport] = useState('')
+  const [filterSports, setFilterSports] = useState<ReadonlySet<Sport> | null>(null)
   const [page, setPage] = useState(1)
   const [notice, setNotice] = useState('')
   const [readingBackup, setReadingBackup] = useState(false)
@@ -74,7 +71,7 @@ export default function ClaimTransfersPage() {
   const altNames = useMemo(() => new Map(alts.map(alt => [alt.id, alt.name])), [alts])
   const actionAlt = altNames.get(selectedAction)
   const action = selectedAction === ALLOW_AUTO || actionAlt ? selectedAction : MAIN_CLAIM_ACCOUNT
-  const iconicCards = useMemo(() => main.cards.filter(card => cardRarityTier(card) === 'Iconic'), [main.cards])
+  const iconicCards = useMemo(() => main.cards.filter(isClaimTransferEligible), [main.cards])
   const iconicIds = useMemo(() => new Set(iconicCards.map(card => card.id)), [iconicCards])
   const savedKeeps = useMemo(() => new Set(iconicCards
     .filter(card => data.claimMainPasses?.[claimMainPassKey(card)] === true)
@@ -84,13 +81,13 @@ export default function ClaimTransfersPage() {
   )), [altNames, iconicIds, passChoices, savedKeeps])
   const destinations = useMemo(() => {
     const assignments = new Map<string, string>()
-    for (const { id } of main.cards) {
+    for (const { id } of iconicCards) {
       const choice = temporaryChoices.get(id)
-      if (!iconicIds.has(id) || (!choice && savedKeeps.has(id))) assignments.set(id, MAIN_CLAIM_ACCOUNT)
+      if (!choice && savedKeeps.has(id)) assignments.set(id, MAIN_CLAIM_ACCOUNT)
       else if (choice && choice !== ALLOW_AUTO) assignments.set(id, choice)
     }
     return assignments
-  }, [iconicIds, main.cards, savedKeeps, temporaryChoices])
+  }, [iconicCards, savedKeeps, temporaryChoices])
   const excludedPackCount = packAlts.filter(alt => excludedPackAlts.has(alt.id)).length
 
   useEffect(() => {
@@ -108,8 +105,8 @@ export default function ClaimTransfersPage() {
     .map(row => row.cardId)), [main.performances])
   const availableSports = SPORTS.filter(option => iconicCards.some(card => card.sport === option))
   const filtered = useMemo(() => iconicCards
-    .filter(card => (!sport || card.sport === sport) && matchesCardSearch(search, card))
-    .sort((a, b) => a.name.localeCompare(b.name) || a.season.localeCompare(b.season)), [iconicCards, search, sport])
+    .filter(card => (!filterSports || filterSports.has(card.sport)) && matchesCardSearch(search, card))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.season.localeCompare(b.season)), [iconicCards, search, filterSports])
   const actionableMatches = action === ALLOW_AUTO ? filtered.filter(card => savedKeeps.has(card.id)) : filtered
   const checkedForAction = (id: string) => action === MAIN_CLAIM_ACCOUNT ? savedKeeps.has(id) : temporaryChoices.get(id) === action
   const hasCheckedMatches = actionableMatches.some(card => checkedForAction(card.id))
@@ -120,17 +117,10 @@ export default function ClaimTransfersPage() {
   const matchingPasses = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
   const fixedCount = [...temporaryChoices.values()].filter(choice => choice !== ALLOW_AUTO).length
   const eligibleCount = iconicCards.filter(card =>
-    (!autoSport || card.sport === autoSport) && withEarnings.has(card.id) && !destinations.has(card.id),
+    (!autoSports || autoSports.has(card.sport)) && withEarnings.has(card.id) && !destinations.has(card.id),
   ).length
-  const combined = result?.plan.accounts.reduce((total, account) => ({
-    before: total.before + account.before, after: total.after + account.after,
-  }), { before: 0, after: 0 })
-  const mainResult = result?.plan.accounts.find(account => account.id === MAIN_CLAIM_ACCOUNT)
-  const mainLoss = mainResult ? Math.max(0, Math.round(mainResult.before) - Math.round(mainResult.after)) : 0
   const mainLossBudget = Number(lossBudgetInput)
   const budgetIsValid = Number.isSafeInteger(mainLossBudget) && mainLossBudget >= 0
-  const manualMainLoss = result?.plan.manualMainLoss ?? 0
-  const hasAutoMoves = result?.plan.moves.some(move => !move.fixed)
 
   function cancelRun() {
     workerRef.current?.terminate()
@@ -224,7 +214,9 @@ export default function ClaimTransfersPage() {
     if (automatic && !budgetIsValid) return
     invalidateResult()
     setRunning(true)
-    const request: ClaimTransferInput = { main, alts, destinations, automatic, mainLossBudget, autoSport: autoSport || undefined }
+    const request: ClaimTransferInput = {
+      main, alts, destinations, automatic, mainLossBudget, autoSports: autoSports ? [...autoSports] : undefined,
+    }
     try {
       const worker = new Worker(new URL('../lib/claimTransfers.worker.ts', import.meta.url), { type: 'module' })
       workerRef.current = worker
@@ -251,7 +243,7 @@ export default function ClaimTransfersPage() {
   return (
     <div className="page-stack refresh-page claim-transfers">
       <header className="section-heading claim-transfers-heading">
-        <div><h1>Claim planner</h1><p>Move surplus Iconics to alts within your Main RAX loss budget.</p></div>
+        <div><h1>Claim planner</h1><p>Move surplus Iconic player passes to alts within your Main RAX loss budget.</p></div>
         <div className="button-row">
           <a className="button" href="#claim-transfer-choices">Choose Iconics</a>
           <Link to="/overlaps">View overlaps</Link>
@@ -316,12 +308,10 @@ export default function ClaimTransfersPage() {
           </div>
         </div>
         <div className="claim-transfer-auto-options">
-          <label className="field"><span>Sport for auto</span><select value={autoSport} disabled={planLocked} onChange={event => {
+          <ClaimSportChecklist label="Sports for auto" sports={availableSports} selected={autoSports} disabled={planLocked} onChange={selected => {
             invalidateResult()
-            setAutoSport(SPORTS.find(option => option === event.target.value) ?? '')
-          }}>
-            <option value="">All sports</option>{availableSports.map(option => <option key={option}>{option}</option>)}
-          </select></label>
+            setAutoSports(selected)
+          }} />
           <label className="field"><span>Max Main RAX loss</span><input type="number" min="0" step="1" placeholder="0"
             value={lossBudgetInput} disabled={planLocked} aria-invalid={!budgetIsValid} onChange={event => {
               invalidateResult()
@@ -332,41 +322,7 @@ export default function ClaimTransfersPage() {
         {!budgetIsValid ? <p role="alert">Enter a whole number of RAX, zero or higher.</p> : null}
         {!result && alts.length === 0 ? <p className="empty">Add an alt to start planning moves.</p> : null}
         {running ? <p role="status">Calculating moves…</p> : null}
-        {result && combined ? (
-          <>
-            {Math.round(manualMainLoss) > 0 ? <p className="sale-negative" role="status">Your manual moves reduce Main’s projected claims by {formatRax(manualMainLoss)} RAX.</p> : null}
-            <div className="claim-transfer-summary" aria-live="polite">
-              <div><span>Main RAX loss</span><strong>{formatRax(mainLoss)} RAX</strong></div>
-              <div><span>Combined before</span><strong>{formatRax(combined.before)} RAX</strong></div>
-              <div><span>Combined after</span><strong>{formatRax(combined.after)} RAX</strong><span>{formatSignedRax(combined.after - combined.before)} RAX net</span></div>
-            </div>
-            <div className="table-wrap"><table>
-              <thead><tr><th scope="col">Account</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Change</th></tr></thead>
-              <tbody>{result.plan.accounts.map(account => <tr key={account.id}>
-                <th scope="row">{account.name}</th><td>{formatRax(account.before)}</td><td>{formatRax(account.after)}</td><td>{formatSignedRax(account.after - account.before)}</td>
-              </tr>)}</tbody>
-            </table></div>
-            {result.plan.conflicts.length > 0 ? <p role="status">Kept on main because the destination already has the same pass: {result.plan.conflicts.map(conflict => `${byCardId.get(conflict.cardId)?.name} → ${alts.find(alt => alt.id === conflict.destination)?.name}`).join(', ')}.</p> : null}
-            {result.plan.moves.length ? (
-              <div className="claim-transfer-moves">
-                <h3>{result.plan.moves.length} {result.plan.moves.length === 1 ? 'move' : 'moves'} from main</h3>
-                <div className="table-wrap"><table>
-                  <thead><tr><th scope="col">Pass</th><th scope="col">Move to</th><th scope="col">Selection</th></tr></thead>
-                  <tbody>{result.plan.moves.map(move => {
-                    const card = byCardId.get(move.cardId)
-                    if (!card) return null
-                    return <tr key={move.cardId}><th scope="row">{card.name}<small>{passMeta(card)}</small></th>
-                      <td>{alts.find(alt => alt.id === move.destination)?.name}</td><td>{move.fixed ? 'Manual' : 'Automatic'}</td></tr>
-                  })}</tbody>
-                </table></div>
-              </div>
-            ) : null}
-            {result.automatic && !hasAutoMoves ? <p className="empty">{manualMainLoss > mainLossBudget
-              ? 'Your manual picks exceed the Main RAX loss budget. Adjust those picks or raise the budget to run auto.'
-              : 'No more moves improve combined claims within the Main RAX loss budget.'}</p> : null}
-            {!result.automatic && result.plan.moves.length === 0 ? <p className="empty">No manual moves could be applied.</p> : null}
-          </>
-        ) : null}
+        {result ? <ClaimTransferOverview plan={result.plan} automatic={result.automatic} mainLossBudget={mainLossBudget} cardsById={byCardId} /> : null}
       </section>
 
       <section className="panel" id="claim-transfer-choices">
@@ -374,20 +330,18 @@ export default function ClaimTransfersPage() {
           <div><h2>Choose Iconics</h2><p>Pick an action once, then check passes or apply it to all matches. Keeps are saved with your collection.</p></div>
         </div>
         {!storageReady ? <p role="status">Loading your collection…</p> : null}
-        {storageReady && iconicCards.length === 0 ? <p className="empty">There are no Iconic passes in your collection. <Link to="/?import=1">Open collection import</Link></p> : null}
+        {storageReady && iconicCards.length === 0 ? <p className="empty">There are no eligible Iconic player passes in your collection. <Link to="/?import=1">Open collection import</Link></p> : null}
         {iconicCards.length > 0 ? (
           <>
             <div className="claim-transfer-filters">
               <label className="field"><span>Search Iconics</span><input type="search" value={search} onChange={event => { setSearch(event.target.value); setPage(1) }} /></label>
-              <label className="field"><span>Sport</span><select value={sport} onChange={event => { setSport(event.target.value); setPage(1) }}>
-                <option value="">All sports</option>{availableSports.map(option => <option key={option}>{option}</option>)}
-              </select></label>
               <label className="field"><span>Pass action</span><select value={action} disabled={planLocked || !storageReady} onChange={event => setSelectedAction(event.target.value)}>
                 <option value={MAIN_CLAIM_ACCOUNT}>Keep on main</option>
                 <option value={ALLOW_AUTO} disabled={savedKeeps.size === 0}>Allow saved keeps in auto for this plan</option>
                 {alts.map(alt => <option key={alt.id} value={alt.id}>Move to {alt.name}</option>)}
               </select></label>
             </div>
+            <ClaimSportChecklist label="Sports in list" sports={availableSports} selected={filterSports} onChange={selected => { setFilterSports(selected); setPage(1) }} />
             <div className="claim-transfer-bulk">
               <p className="claim-transfer-note">{filtered.length} {filtered.length === 1 ? 'match' : 'matches'} · {savedKeeps.size} saved to keep on main</p>
               <div className="button-row">
@@ -415,7 +369,7 @@ export default function ClaimTransfersPage() {
                       <input type="checkbox" aria-label={label} checked={checkedForAction(card.id)}
                         disabled={planLocked || !storageReady || (action === ALLOW_AUTO && !saved)}
                         onChange={event => applyPassAction([card], event.target.checked)} />
-                      <span><strong>{card.name}</strong><small>{passMeta(card)}{withEarnings.has(card.id) ? '' : ' · No saved earnings'}</small></span>
+                      <span><strong>{card.name}</strong><small>{claimPassMeta(card)}{withEarnings.has(card.id) ? '' : ' · No saved earnings'}</small></span>
                       {status ? <span className="claim-transfer-choice-status">{status}</span> : null}
                     </label>
                   </li>

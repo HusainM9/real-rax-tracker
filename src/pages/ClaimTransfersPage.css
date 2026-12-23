@@ -1,3 +1,5 @@
+.claim-transfers { grid-template-columns: minmax(0, 1fr); }
+
 .claim-transfers-heading {
   align-items: center;
   padding: 0.5rem 0;
@@ -55,7 +57,7 @@
 
 .claim-transfer-summary {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0.55rem;
   margin: 0.75rem 0;
 }
@@ -85,6 +87,33 @@
   color: #a1a1aa;
   font-size: 0.85rem;
 }
+
+.claim-transfer-auto-options { align-items: start; }
+.claim-transfer-auto-options .field { flex: 0 1 12rem; }
+
+.claim-transfer-sports {
+  flex: 1 1 19rem;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0.6rem 0;
+}
+
+.claim-transfer-sports legend { color: #a1a1aa; padding: 0; }
+.claim-transfer-sport-options { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.claim-transfer-sport-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2.35rem;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid #303036;
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+.claim-transfer-sport-options label:has(input:checked) { background: #242017; }
+.claim-transfer-sport-options label:has(input:disabled) { cursor: default; }
+.claim-transfer-sport-options input { width: auto; accent-color: var(--accent); }
 
 .claim-transfer-bulk {
   display: flex;
@@ -135,9 +164,33 @@
 .claim-transfer-choice-status { margin-left: auto; color: #f0c060; text-align: right; font-size: 0.78rem; }
 
 .claim-transfer-moves,
+.claim-transfer-sport-results,
 .claim-transfer-list-footer {
   margin-top: 1rem;
 }
+
+.claim-transfer-auto-results h4,
+.claim-transfer-manual-results h4 { margin: 0.65rem 0; }
+
+.claim-transfer-alt-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 0.6rem;
+}
+
+.claim-transfer-alt-result {
+  min-width: 0;
+  border: 1px solid #303036;
+  border-radius: 0.65rem;
+  padding: 0.7rem 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.claim-transfer-alt-result h5 { font-size: 1rem; margin: 0; }
+.claim-transfer-alt-result p { color: #a1a1aa; margin: 0.2rem 0 0.55rem; }
+.claim-transfer-alt-result ul { list-style: none; margin: 0; padding: 0; }
+.claim-transfer-alt-result li { padding: 0.25rem 0; }
+.claim-transfer-alt-result small { display: block; color: #a1a1aa; }
 
 .claim-transfer-list-footer {
   display: flex;
@@ -166,6 +219,8 @@
   .claim-transfer-summary > div {
     padding: 0.55rem;
   }
+
+  .claim-transfer-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
   .claim-transfer-choices { grid-template-columns: 1fr; }
 }
