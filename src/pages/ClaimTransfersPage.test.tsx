@@ -50,7 +50,7 @@ beforeEach(async () => {
   root = createRoot(container)
   await act(async () => root.render(<MemoryRouter><ClaimTransfersPage /></MemoryRouter>))
   await act(async () => {
-    const name = container.querySelector<HTMLInputElement>('input[list]')!
+    const name = container.querySelector<HTMLInputElement>('input[placeholder="e.g. Alt 1"]')!
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'Second roster')
     name.dispatchEvent(new Event('input', { bubbles: true }))
   })
@@ -96,4 +96,38 @@ it('loads an alt backup without copying its Pro setting or mutating the main col
   expect(requests[0]?.alts[0]?.collection).toMatchObject({ cards: [{ id: 'Existing' }], settings: { proBonusEnabled: false } })
   expect(requests[0]?.main.cards).toHaveLength(4)
   expect(data.cards).toHaveLength(4)
+})
+
+it('uses saved Packs accounts once as soon as they load and can exclude and restore them', async () => {
+  data = {
+    ...data,
+    settings: { ...data.settings, savedUsername: 'my-main' },
+    packAccountTemplates: [
+      { id: 'main', name: 'Primary', username: '@My-Main', opensPacks: true },
+      { id: 'shared', name: 'Shared alt', username: '@shared', opensPacks: false },
+      { id: 'blank', name: 'Account 3', username: '', opensPacks: true },
+    ],
+    packTrackers: [{ id: 'pack', plannedPassId: 'planned', createdAt: '', updatedAt: '', accounts: [
+      { id: 'shared-copy', name: 'Shared copy', username: 'SHARED', rating: 10, opensPacks: true },
+      { id: 'player-alt', name: 'Player alt', username: 'player-alt', rating: 50, opensPacks: true },
+      { id: 'manual-alt', name: 'Named alt', rating: 0, opensPacks: true },
+    ] }],
+  }
+  await act(async () => root.render(<MemoryRouter><ClaimTransfersPage /></MemoryRouter>))
+  expect(container.querySelectorAll('.claim-transfer-account')).toHaveLength(5)
+  expect(container.textContent).not.toMatch(/Primary|Shared copy|Account 3/)
+  await act(async () => choose('Beta', 'Move to Shared alt'))
+  await act(async () => button('Preview manual moves').click())
+  expect(requests[0]?.alts.map(alt => alt.name)).toEqual(['Shared alt', 'Player alt', 'Named alt', 'Second roster'])
+  expect(requests[0]?.alts.every(alt => alt.collection.cards.length === 0 && !alt.collection.settings.proBonusEnabled)).toBe(true)
+
+  const remove = container.querySelector<HTMLButtonElement>('[aria-label="Remove Shared alt"]')!
+  await act(async () => remove.click())
+  expect(button('Preview manual moves').disabled).toBe(true)
+  await act(async () => button('Find moves automatically').click())
+  expect(requests[1]?.alts.map(alt => alt.name)).not.toContain('Shared alt')
+  await act(async () => button('Restore Packs alts (1)').click())
+  expect(button('Preview manual moves').disabled).toBe(true)
+  expect(container.querySelector('[aria-label="Pro bonus for Shared alt"]')).not.toBeNull()
+  expect(data.packAccountTemplates).toHaveLength(3)
 })

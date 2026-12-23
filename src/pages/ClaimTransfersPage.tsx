@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useRaxData } from '../context/RaxDataContext'
+import { claimAccountsFromPacks } from '../lib/claimPackAccounts'
 import { monthDayKeyFromClaimDay } from '../lib/claimDayKey'
 import {
   MAIN_CLAIM_ACCOUNT,
@@ -20,6 +21,10 @@ import './ClaimTransfersPage.css'
 
 const PAGE_SIZE = 30
 
+const EMPTY_ALT: ClaimTransferCollection = {
+  cards: [], performances: [], settings: { savedUsername: '', proBonusEnabled: false },
+}
+
 function passMeta(card: PlayerCard) {
   return [card.sport, card.season, card.rarityLabel].filter(Boolean).join(' · ')
 }
@@ -35,7 +40,9 @@ function readAltBackup(json: string): ClaimTransferCollection {
 
 export default function ClaimTransfersPage() {
   const { data, storageReady } = useRaxData()
-  const [alts, setAlts] = useState<ClaimTransferAlt[]>([])
+  const [manualAlts, setManualAlts] = useState<Pick<ClaimTransferAlt, 'id' | 'name'>[]>([])
+  const [excludedPackAlts, setExcludedPackAlts] = useState<ReadonlySet<string>>(new Set())
+  const [altCollections, setAltCollections] = useState<ReadonlyMap<string, ClaimTransferCollection>>(new Map())
   const [altName, setAltName] = useState('')
   const [destinations, setDestinations] = useState(new Map<string, string>())
   const [search, setSearch] = useState('')
@@ -49,6 +56,21 @@ export default function ClaimTransfersPage() {
   const resultsRef = useRef<HTMLElement | null>(null)
   const main = useMemo(() => ({ cards: data.cards, performances: data.performances, settings: data.settings }),
     [data.cards, data.performances, data.settings])
+  const packAlts = useMemo(() => claimAccountsFromPacks({
+    packAccountTemplates: data.packAccountTemplates,
+    packTrackers: data.packTrackers,
+  }, data.settings.savedUsername), [data.packAccountTemplates, data.packTrackers, data.settings.savedUsername])
+  const packAltsById = useMemo(() => new Map(packAlts.map(alt => [alt.id, alt])), [packAlts])
+  const alts = useMemo((): ClaimTransferAlt[] => [
+    ...packAlts.filter(alt => !excludedPackAlts.has(alt.id)),
+    ...manualAlts,
+  ].map(({ id, name }) => ({ id, name, collection: altCollections.get(id) ?? EMPTY_ALT })),
+  [packAlts, excludedPackAlts, manualAlts, altCollections])
+  const activeDestinations = useMemo(() => {
+    const altIds = new Set(alts.map(alt => alt.id))
+    return new Map([...destinations].filter(([, id]) => id === MAIN_CLAIM_ACCOUNT || altIds.has(id)))
+  }, [alts, destinations])
+  const excludedPackCount = packAlts.filter(alt => excludedPackAlts.has(alt.id)).length
 
   useEffect(() => {
     setResult(null)
@@ -57,7 +79,7 @@ export default function ClaimTransfersPage() {
       workerRef.current?.terminate()
       workerRef.current = null
     }
-  }, [main])
+  }, [main, alts])
 
   const byCardId = useMemo(() => new Map(main.cards.map(card => [card.id, card])), [main.cards])
   const withEarnings = useMemo(() => new Set(main.performances
@@ -71,10 +93,10 @@ export default function ClaimTransfersPage() {
   const currentPage = Math.min(page, pageCount)
   const matchingPasses = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
   const fixedCount = main.cards.filter(card => {
-    const destination = destinations.get(card.id)
+    const destination = activeDestinations.get(card.id)
     return destination && destination !== MAIN_CLAIM_ACCOUNT
   }).length
-  const eligibleCount = main.cards.filter(card => withEarnings.has(card.id) && !destinations.has(card.id)).length
+  const eligibleCount = main.cards.filter(card => withEarnings.has(card.id) && !activeDestinations.has(card.id)).length
   const combined = result?.plan.accounts.reduce((total, account) => ({
     before: total.before + account.before, after: total.after + account.after,
   }), { before: 0, after: 0 })
@@ -96,39 +118,55 @@ export default function ClaimTransfersPage() {
     const name = altName.trim()
     if (!name) return
     const normalized = packUsernameKey(name)
-    if (normalized === 'main' || normalized === packUsernameKey(main.settings.savedUsername) ||
-      alts.some(alt => normalized === packUsernameKey(alt.name))) {
+    if (!normalized || normalized === 'main' || normalized === 'main account' || normalized === packUsernameKey(main.settings.savedUsername) ||
+      packAlts.some(alt => normalized === packUsernameKey(alt.username) || normalized === packUsernameKey(alt.name)) ||
+      alts.some(alt => normalized === packUsernameKey(alt.name) || normalized === packUsernameKey(alt.collection.settings.savedUsername))) {
       setNotice('Use a different name for each alt.')
       return
     }
     invalidateResult()
-    setAlts(current => [...current, {
-      id: createId('alt'), name,
-      collection: { cards: [], performances: [], settings: { savedUsername: '', proBonusEnabled: false } },
-    }])
+    setManualAlts(current => [...current, { id: createId('alt'), name }])
     setAltName('')
   }
 
   function removeAlt(id: string) {
     invalidateResult()
-    setAlts(current => current.filter(alt => alt.id !== id))
+    if (packAltsById.has(id)) {
+      setExcludedPackAlts(current => new Set([...current, id]))
+    } else {
+      setManualAlts(current => current.filter(alt => alt.id !== id))
+      setAltCollections(current => {
+        const next = new Map(current)
+        next.delete(id)
+        return next
+      })
+    }
     setDestinations(current => new Map([...current].filter(([, destination]) => destination !== id)))
+  }
+
+  function updateAltCollection(id: string, update: (current: ClaimTransferCollection) => ClaimTransferCollection) {
+    invalidateResult()
+    setAltCollections(current => new Map(current).set(id, update(current.get(id) ?? EMPTY_ALT)))
   }
 
   async function loadBackup(id: string, file: File) {
     try {
       const collection = readAltBackup(await file.text())
       const username = packUsernameKey(collection.settings.savedUsername)
+      const packsUsername = packUsernameKey(packAltsById.get(id)?.username)
+      if (username && packsUsername && username !== packsUsername) {
+        setNotice('Choose a backup for this Packs account.')
+        return
+      }
       if (username && (username === packUsernameKey(main.settings.savedUsername) ||
+        packAlts.some(alt => alt.id !== id && username === packUsernameKey(alt.username)) ||
         alts.some(alt => alt.id !== id && username === packUsernameKey(alt.collection.settings.savedUsername)))) {
         setNotice('This backup belongs to the main account or an alt already in the plan.')
         return
       }
-      invalidateResult()
-      setAlts(current => current.map(alt => alt.id === id ? {
-        ...alt,
-        collection: { ...collection, settings: { ...collection.settings, proBonusEnabled: alt.collection.settings.proBonusEnabled } },
-      } : alt))
+      updateAltCollection(id, current => ({
+        ...collection, settings: { ...collection.settings, proBonusEnabled: current.settings.proBonusEnabled },
+      }))
     } catch {
       setNotice('Could not read that file. Choose a JSON backup exported from the tracker.')
     } finally {
@@ -151,7 +189,7 @@ export default function ClaimTransfersPage() {
   function run(automatic: boolean) {
     invalidateResult()
     setRunning(true)
-    const request: ClaimTransferInput = { main, alts, destinations, automatic }
+    const request: ClaimTransferInput = { main, alts, destinations: activeDestinations, automatic }
     try {
       const worker = new Worker(new URL('../lib/claimTransfers.worker.ts', import.meta.url), { type: 'module' })
       workerRef.current = worker
@@ -184,7 +222,11 @@ export default function ClaimTransfersPage() {
 
       <section className="panel">
         <div className="section-heading">
-          <div><h2>Accounts</h2><p>Add empty alts or load their tracker backups to include passes they already own.</p></div>
+          <div><h2>Accounts</h2><p>Your saved Packs accounts are included automatically. Load a tracker backup to count an alt’s existing passes.</p></div>
+          {excludedPackCount > 0 ? <button className="button" type="button" disabled={planLocked} onClick={() => {
+            invalidateResult()
+            setExcludedPackAlts(new Set())
+          }}>Restore Packs alts ({excludedPackCount})</button> : null}
         </div>
         <div className="claim-transfer-accounts">
           <div className="claim-transfer-account">
@@ -193,15 +235,14 @@ export default function ClaimTransfersPage() {
           </div>
           {alts.map(alt => (
             <div className="claim-transfer-account" key={alt.id}>
-              <div><strong>{alt.name}</strong><small>{alt.collection.cards.length ? `${alt.collection.cards.length} existing passes` : 'Empty collection'}</small></div>
+              <div><strong>{alt.name}</strong><small>{packAltsById.has(alt.id) ? 'From Packs · ' : ''}{alt.collection.cards.length} existing passes in estimate</small></div>
               <label className="toggle">
                 <input type="checkbox" aria-label={`Pro bonus for ${alt.name}`} disabled={planLocked}
                   checked={alt.collection.settings.proBonusEnabled} onChange={event => {
                     const proBonusEnabled = event.target.checked
-                    invalidateResult()
-                    setAlts(current => current.map(item => item.id === alt.id ? {
-                      ...item, collection: { ...item.collection, settings: { ...item.collection.settings, proBonusEnabled } },
-                    } : item))
+                    updateAltCollection(alt.id, current => ({
+                      ...current, settings: { ...current.settings, proBonusEnabled },
+                    }))
                   }} /> Pro bonus
               </label>
               <label className="button">
@@ -220,11 +261,8 @@ export default function ClaimTransfersPage() {
           ))}
         </div>
         <form onSubmit={addAlt} className="claim-transfer-add">
-          <label className="field"><span>Alt name</span><input list="claim-transfer-saved-alts" value={altName} maxLength={60} disabled={!storageReady || planLocked}
+          <label className="field"><span>Alt name</span><input value={altName} maxLength={60} disabled={!storageReady || planLocked}
             onChange={event => setAltName(event.target.value)} placeholder="e.g. Alt 1" /></label>
-          <datalist id="claim-transfer-saved-alts">
-            {data.packAccountTemplates?.map(template => <option key={template.id} value={template.username ? `@${template.username}` : template.name} label={template.name} />)}
-          </datalist>
           <button className="button" type="submit" disabled={!storageReady || planLocked || !altName.trim()}>Add alt</button>
         </form>
         {notice ? <p role="alert">{notice}</p> : null}
@@ -298,7 +336,7 @@ export default function ClaimTransfersPage() {
               <tbody>{matchingPasses.map(card => <tr key={card.id}>
                 <th scope="row">{card.name}<small>{passMeta(card)}{withEarnings.has(card.id) ? '' : ' · No saved earnings'}</small></th>
                 <td><select aria-label={`Plan choice for ${card.name} (${passMeta(card)})`} disabled={planLocked}
-                  value={destinations.get(card.id) ?? ''} onChange={event => setPassDestinations([card], event.target.value)}>
+                  value={activeDestinations.get(card.id) ?? ''} onChange={event => setPassDestinations([card], event.target.value)}>
                   <option value="">Include in auto</option><option value={MAIN_CLAIM_ACCOUNT}>Keep on main</option>
                   {alts.map(alt => <option key={alt.id} value={alt.id}>Move to {alt.name}</option>)}
                 </select></td>
