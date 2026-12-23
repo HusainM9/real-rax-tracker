@@ -131,3 +131,36 @@ it('uses saved Packs accounts once as soon as they load and can exclude and rest
   expect(container.querySelector('[aria-label="Pro bonus for Shared alt"]')).not.toBeNull()
   expect(data.packAccountTemplates).toHaveLength(3)
 })
+
+it('keeps high-rarity and personally protected passes on main unless the user overrides them', async () => {
+  const labels = ['Iconic 2', 'Legendary 4', 'Mystic 3', 'Epic 1']
+  data = { ...data, cards: data.cards.map((card, index) => ({ ...card, rarityLabel: labels[index] })) }
+  await act(async () => root.render(<MemoryRouter><ClaimTransfersPage /></MemoryRouter>))
+  await act(async () => choose('Beta', 'Keep on main'))
+  await act(async () => button('Find moves automatically').click())
+  expect(Object.fromEntries(requests[0]!.destinations)).toEqual({ Alpha: 'main', Beta: 'main', Gamma: 'main' })
+  expect(container.querySelector('.claim-transfer-moves')?.textContent).toMatch(/Delta/)
+  expect(container.querySelector('.claim-transfer-moves')?.textContent).not.toMatch(/Alpha|Beta|Gamma/)
+  expect(container.textContent).toContain('2 protected by rarity')
+
+  await act(async () => choose('Gamma', 'Allow in auto'))
+  await act(async () => button('Find moves automatically').click())
+  expect(Object.fromEntries(requests[1]!.destinations)).toEqual({ Alpha: 'main', Beta: 'main' })
+  expect(container.querySelector('.claim-transfer-moves')?.textContent).toContain('Gamma')
+
+  const protection = [...container.querySelectorAll('label')].find(label => label.textContent?.startsWith('Protect by rarity in auto'))!.querySelector('select')!
+  await act(async () => {
+    protection.value = 'off'
+    protection.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await act(async () => button('Find moves automatically').click())
+  expect(Object.fromEntries(requests[2]!.destinations)).toEqual({ Beta: 'main' })
+
+  await act(async () => {
+    protection.value = 'Mystic'
+    protection.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await act(async () => choose('Alpha', 'Move to Second roster'))
+  await act(async () => button('Preview manual moves').click())
+  expect(container.querySelector('.claim-transfer-moves')?.textContent).toContain('Alpha')
+})

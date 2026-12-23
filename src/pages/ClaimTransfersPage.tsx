@@ -10,16 +10,19 @@ import {
   type ClaimTransferInput,
   type ClaimTransferResult,
 } from '../lib/claimTransfers'
-import { matchesCardSearch } from '../lib/cardSort'
+import { cardRarityTier, matchesCardSearch } from '../lib/cardSort'
 import { formatRax } from '../lib/format'
 import { createId } from '../lib/id'
 import { packUsernameKey } from '../lib/packTracker'
+import { RARITY_TIERS } from '../lib/rarityFilter'
 import { formatSignedRax } from '../lib/removeCardAnalysis'
 import { importTrackerData } from '../lib/storage'
 import { SPORTS, type PlayerCard } from '../types/rax'
 import './ClaimTransfersPage.css'
 
 const PAGE_SIZE = 30
+const ALLOW_AUTO = 'allow-auto'
+type RarityProtection = 'Legendary' | 'Mystic' | 'Iconic' | 'off'
 
 const EMPTY_ALT: ClaimTransferCollection = {
   cards: [], performances: [], settings: { savedUsername: '', proBonusEnabled: false },
@@ -44,7 +47,8 @@ export default function ClaimTransfersPage() {
   const [excludedPackAlts, setExcludedPackAlts] = useState<ReadonlySet<string>>(new Set())
   const [altCollections, setAltCollections] = useState<ReadonlyMap<string, ClaimTransferCollection>>(new Map())
   const [altName, setAltName] = useState('')
-  const [destinations, setDestinations] = useState(new Map<string, string>())
+  const [passChoices, setPassChoices] = useState(new Map<string, string>())
+  const [rarityProtection, setRarityProtection] = useState<RarityProtection>('Mystic')
   const [search, setSearch] = useState('')
   const [sport, setSport] = useState('')
   const [page, setPage] = useState(1)
@@ -66,10 +70,30 @@ export default function ClaimTransfersPage() {
     ...manualAlts,
   ].map(({ id, name }) => ({ id, name, collection: altCollections.get(id) ?? EMPTY_ALT })),
   [packAlts, excludedPackAlts, manualAlts, altCollections])
-  const activeDestinations = useMemo(() => {
+  const activeChoices = useMemo(() => {
     const altIds = new Set(alts.map(alt => alt.id))
-    return new Map([...destinations].filter(([, id]) => id === MAIN_CLAIM_ACCOUNT || altIds.has(id)))
-  }, [alts, destinations])
+    return new Map([...passChoices].filter(([, choice]) =>
+      choice === MAIN_CLAIM_ACCOUNT || choice === ALLOW_AUTO || altIds.has(choice),
+    ))
+  }, [alts, passChoices])
+  const protectedCardIds = useMemo(() => {
+    if (rarityProtection === 'off') return new Set<string>()
+    const cutoff = RARITY_TIERS.indexOf(rarityProtection)
+    return new Set(main.cards.filter(card => {
+      const tier = cardRarityTier(card)
+      return tier !== 'Unknown' && RARITY_TIERS.indexOf(tier) >= cutoff
+    }).map(card => card.id))
+  }, [main.cards, rarityProtection])
+  const { destinations, protectedCount } = useMemo(() => {
+    const destinations = new Map([...activeChoices].filter(([, choice]) => choice !== ALLOW_AUTO))
+    let protectedCount = 0
+    for (const id of protectedCardIds) {
+      if (activeChoices.has(id)) continue
+      destinations.set(id, MAIN_CLAIM_ACCOUNT)
+      protectedCount += 1
+    }
+    return { destinations, protectedCount }
+  }, [activeChoices, protectedCardIds])
   const excludedPackCount = packAlts.filter(alt => excludedPackAlts.has(alt.id)).length
 
   useEffect(() => {
@@ -93,10 +117,10 @@ export default function ClaimTransfersPage() {
   const currentPage = Math.min(page, pageCount)
   const matchingPasses = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
   const fixedCount = main.cards.filter(card => {
-    const destination = activeDestinations.get(card.id)
+    const destination = destinations.get(card.id)
     return destination && destination !== MAIN_CLAIM_ACCOUNT
   }).length
-  const eligibleCount = main.cards.filter(card => withEarnings.has(card.id) && !activeDestinations.has(card.id)).length
+  const eligibleCount = main.cards.filter(card => withEarnings.has(card.id) && !destinations.has(card.id)).length
   const combined = result?.plan.accounts.reduce((total, account) => ({
     before: total.before + account.before, after: total.after + account.after,
   }), { before: 0, after: 0 })
@@ -141,7 +165,7 @@ export default function ClaimTransfersPage() {
         return next
       })
     }
-    setDestinations(current => new Map([...current].filter(([, destination]) => destination !== id)))
+    setPassChoices(current => new Map([...current].filter(([, choice]) => choice !== id)))
   }
 
   function updateAltCollection(id: string, update: (current: ClaimTransferCollection) => ClaimTransferCollection) {
@@ -174,12 +198,12 @@ export default function ClaimTransfersPage() {
     }
   }
 
-  function setPassDestinations(cards: PlayerCard[], destination: string) {
+  function choosePasses(cards: PlayerCard[], choice: string) {
     invalidateResult()
-    setDestinations(current => {
+    setPassChoices(current => {
       const next = new Map(current)
       for (const card of cards) {
-        if (destination) next.set(card.id, destination)
+        if (choice) next.set(card.id, choice)
         else next.delete(card.id)
       }
       return next
@@ -189,7 +213,7 @@ export default function ClaimTransfersPage() {
   function run(automatic: boolean) {
     invalidateResult()
     setRunning(true)
-    const request: ClaimTransferInput = { main, alts, destinations: activeDestinations, automatic }
+    const request: ClaimTransferInput = { main, alts, destinations, automatic }
     try {
       const worker = new Worker(new URL('../lib/claimTransfers.worker.ts', import.meta.url), { type: 'module' })
       workerRef.current = worker
@@ -270,12 +294,25 @@ export default function ClaimTransfersPage() {
 
       <section className="panel" ref={resultsRef} tabIndex={-1} aria-labelledby="claim-transfer-results">
         <div className="section-heading">
-          <div><h2 id="claim-transfer-results">Transfer plan</h2><p>{eligibleCount} passes available for auto · {fixedCount} assigned by you</p></div>
+          <div><h2 id="claim-transfer-results">Transfer plan</h2><p>{eligibleCount} passes available for auto · {fixedCount} assigned by you{protectedCount ? ` · ${protectedCount} protected by rarity` : ''}</p></div>
           <div className="button-row">
             <button className="button" type="button" onClick={() => run(false)} disabled={planLocked || fixedCount === 0}>Preview manual moves</button>
             <button className="button primary" type="button" onClick={() => run(true)} disabled={planLocked || alts.length === 0 || eligibleCount + fixedCount === 0}>Find moves automatically</button>
             {running ? <button className="button" type="button" onClick={cancelRun}>Cancel</button> : null}
           </div>
+        </div>
+        <div className="claim-transfer-protection">
+          <label className="field"><span>Protect by rarity in auto</span><select value={rarityProtection} disabled={planLocked}
+            onChange={event => {
+              invalidateResult()
+              setRarityProtection(event.target.value as RarityProtection)
+            }}>
+            <option value="Mystic">Mystic and Iconic</option>
+            <option value="Iconic">Iconic only</option>
+            <option value="Legendary">Legendary and higher</option>
+            <option value="off">Off</option>
+          </select></label>
+          <p className="claim-transfer-note">Use <strong>Keep on main</strong> for other passes you value. Choose <strong>Allow in auto</strong> on a protected pass to make an exception.</p>
         </div>
         <p className="claim-transfer-note">Estimates use saved OTD earnings. The plan is a preview of moves you can make in Real.</p>
         {!result && alts.length === 0 ? <p className="empty">Add an alt to start planning moves.</p> : null}
@@ -326,8 +363,8 @@ export default function ClaimTransfersPage() {
                 <option value="">All sports</option>{availableSports.map(option => <option key={option}>{option}</option>)}
               </select></label>
               <div className="button-row">
-                <button className="button" type="button" disabled={planLocked || !filtered.length} onClick={() => setPassDestinations(filtered, '')}>Include matching in auto</button>
-                <button className="button" type="button" disabled={planLocked || !filtered.length} onClick={() => setPassDestinations(filtered, MAIN_CLAIM_ACCOUNT)}>Keep matching on main</button>
+                <button className="button" type="button" disabled={planLocked || !filtered.length} onClick={() => choosePasses(filtered, '')}>Use defaults for matches</button>
+                <button className="button" type="button" disabled={planLocked || !filtered.length} onClick={() => choosePasses(filtered, MAIN_CLAIM_ACCOUNT)}>Keep matching on main</button>
               </div>
             </div>
             <p className="claim-transfer-note">{filtered.length} matching passes. Auto uses passes with saved earnings.</p>
@@ -336,8 +373,10 @@ export default function ClaimTransfersPage() {
               <tbody>{matchingPasses.map(card => <tr key={card.id}>
                 <th scope="row">{card.name}<small>{passMeta(card)}{withEarnings.has(card.id) ? '' : ' · No saved earnings'}</small></th>
                 <td><select aria-label={`Plan choice for ${card.name} (${passMeta(card)})`} disabled={planLocked}
-                  value={activeDestinations.get(card.id) ?? ''} onChange={event => setPassDestinations([card], event.target.value)}>
-                  <option value="">Include in auto</option><option value={MAIN_CLAIM_ACCOUNT}>Keep on main</option>
+                  value={activeChoices.get(card.id) ?? ''} onChange={event => choosePasses([card], event.target.value)}>
+                  <option value="">{protectedCardIds.has(card.id) ? 'Protected by rarity' : 'Include in auto'}</option>
+                  <option value={MAIN_CLAIM_ACCOUNT}>Keep on main</option>
+                  {protectedCardIds.has(card.id) || activeChoices.get(card.id) === ALLOW_AUTO ? <option value={ALLOW_AUTO}>Allow in auto</option> : null}
                   {alts.map(alt => <option key={alt.id} value={alt.id}>Move to {alt.name}</option>)}
                 </select></td>
               </tr>)}</tbody>

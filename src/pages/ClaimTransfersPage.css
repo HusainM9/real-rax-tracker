@@ -21,6 +21,22 @@
   gap: 0.65rem;
 }
 
+.claim-transfer-protection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.35rem 0.85rem;
+}
+
+.claim-transfer-protection .field {
+  flex: 0 1 15rem;
+}
+
+.claim-transfer-protection p {
+  flex: 1 1 16rem;
+  margin: 0;
+}
+
 .claim-transfer-account {
   border: 1px solid #303036;
   border-radius: 0.65rem;
