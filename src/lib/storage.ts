@@ -19,6 +19,7 @@ import { looksLikeTeamPassName } from './passKind'
 import { rarityLabelFromNotes } from './effectiveRax'
 import { hydrateWeeklyPackOpens, normalizeRatingPerPack } from './packTracker'
 import { hydrateSellExcludedPassKeys } from './sellExcludedPasses'
+import { hydrateClaimMainPasses } from './claimMainPasses'
 import { hydratePackObservation, normalizePackRatingTarget, safeAccountAvatarUrl } from './dailyPacks'
 
 const STORAGE_KEY = 'real-rax-tracker:v1'
@@ -41,6 +42,7 @@ export function createEmptyData(): RaxTrackerData {
     savedSellRankings: null,
     plannedPasses: [],
     planSoldCardIds: [],
+    claimMainPasses: {},
     sellExcludedPassKeys: [],
     sellExcludedCardIds: [],
     packTrackers: [],
@@ -492,6 +494,7 @@ export function normalizeData(value: unknown): RaxTrackerData {
           .filter((pass): pass is PlannedPass => pass !== null)
       : [],
     planSoldCardIds: hydratePlanSoldCardIds(value.planSoldCardIds, validCardIds),
+    claimMainPasses: hydrateClaimMainPasses(value.claimMainPasses),
     sellExcludedPassKeys: hydrateSellExcludedPassKeys(
       value.sellExcludedPassKeys,
       value.sellExcludedCardIds,

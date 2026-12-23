@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { mergeAccountData } from './accountDataMerge'
+import { setClaimMainPasses } from './claimMainPasses'
 import { createEmptyData } from './storage'
 import { observePackRating } from './dailyPacks'
 
@@ -53,6 +54,21 @@ describe('conservative account reconciliation', () => {
     const result = mergeAccountData(original, local, remote)
     expect(result.ok && result.data.cards.map(card => card.id)).toEqual(['two'])
     expect(mergeAccountData(original, local, local).ok).toBe(true)
+  })
+
+  it('reconciles independent saved keep changes across account sessions', () => {
+    const original = base()
+    const local = setClaimMainPasses(original, ['one'], true)
+    const remote = setClaimMainPasses(original, ['two'], true)
+    const both = mergeAccountData(original, local, remote)
+    if (!both.ok) throw Error('Independent pass choices should reconcile')
+    expect(both.data.claimMainPasses).toEqual({ 'card:one': true, 'card:two': true })
+
+    const merged = mergeAccountData(both.data,
+      setClaimMainPasses(both.data, ['one'], false),
+      setClaimMainPasses(both.data, ['two'], false),
+    )
+    expect(merged.ok && merged.data.claimMainPasses).toEqual({})
   })
 
   it('rejects same-field edits, delete-versus-edit, duplicate IDs and conflicting primitive arrays', () => {

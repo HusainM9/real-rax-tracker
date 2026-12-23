@@ -57,6 +57,7 @@ function emptyAccountDataForUsername(username: string) {
     savedSellRankings: null,
     plannedPasses: [],
     sellExcludedPassKeys: [],
+    claimMainPasses: {},
     sellExcludedCardIds: [],
     packTrackers: [],
     /** Seed one shared pack-account template so Packs / Admin account trackers start ready. */

@@ -17,6 +17,7 @@ import {
 } from '../lib/cardProfile'
 import { ignorePassOnImport, removeIgnoredPassKey } from '../lib/ignoredPasses'
 import { toggleSellExcludedCardId } from '../lib/sellExcludedPasses'
+import { setClaimMainPasses } from '../lib/claimMainPasses'
 import {
   createEmptyData,
   exportTrackerData,
@@ -603,6 +604,9 @@ function ScopedRaxDataProvider({ children }: { children: ReactNode }) {
             ? current
             : { ...current, planSoldCardIds: [] },
         )
+      },
+      setClaimMainPasses: (cardIds, keep) => {
+        setData(current => setClaimMainPasses(current, cardIds, keep))
       },
       toggleSellExcludedCard: (cardId) => {
         setData((current) => toggleSellExcludedCardId(current, cardId))

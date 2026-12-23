@@ -72,6 +72,7 @@ export type RaxDataContextValue = {
   setPlanSoldCardIds: (ids: string[]) => void
   togglePlanSoldCard: (cardId: string) => void
   clearPlanSoldCardIds: () => void
+  setClaimMainPasses: (cardIds: readonly string[], keep: boolean) => void
   toggleSellExcludedCard: (cardId: string) => void
   upsertPackTracker: (plannedPassId: string) => string
   /** Start tracking every untracked planned player pass (same seeding as upsertPackTracker). */

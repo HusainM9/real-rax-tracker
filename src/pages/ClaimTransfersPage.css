@@ -21,22 +21,6 @@
   gap: 0.65rem;
 }
 
-.claim-transfer-protection {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 0.35rem 0.85rem;
-}
-
-.claim-transfer-protection .field {
-  flex: 0 1 15rem;
-}
-
-.claim-transfer-protection p {
-  flex: 1 1 16rem;
-  margin: 0;
-}
-
 .claim-transfer-account {
   border: 1px solid #303036;
   border-radius: 0.65rem;
@@ -101,17 +85,71 @@
   font-size: 0.85rem;
 }
 
+.claim-transfer-bulk {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.85rem;
+  margin: 0.6rem 0;
+}
+
+.claim-transfer-bulk p { margin: 0; }
+
+.claim-transfer-filters .field:last-child {
+  flex: 1 1 15rem;
+  max-width: 23rem;
+}
+
+.claim-transfer-choices {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+
+.claim-transfer-choice {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  height: 100%;
+  min-height: 3rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid #303036;
+  border-radius: 0.55rem;
+  cursor: pointer;
+}
+
+.claim-transfer-choice:has(input:checked) { background: #242017; }
+.claim-transfer-choice:has(input:disabled) { cursor: default; }
+.claim-transfer-choice input {
+  flex: none;
+  width: auto;
+  accent-color: var(--accent);
+}
+.claim-transfer-choice span { min-width: 0; overflow-wrap: anywhere; }
+.claim-transfer-choice small { display: block; color: #a1a1aa; }
+.claim-transfer-choice-status { margin-left: auto; color: #f0c060; text-align: right; font-size: 0.78rem; }
+
 .claim-transfer-moves,
-.claim-transfer-pagination {
+.claim-transfer-list-footer {
   margin-top: 1rem;
 }
 
-.claim-transfers table th[scope='row'] {
-  text-align: left;
+.claim-transfer-list-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 0.7rem;
 }
 
-.claim-transfers td select {
-  max-width: 100%;
+.claim-transfer-list-footer > .button-row { margin-right: auto; }
+
+.claim-transfers table th[scope='row'] {
+  text-align: left;
 }
 
 .claim-transfers label.button:focus-within {
@@ -127,4 +165,6 @@
   .claim-transfer-summary > div {
     padding: 0.55rem;
   }
+
+  .claim-transfer-choices { grid-template-columns: 1fr; }
 }

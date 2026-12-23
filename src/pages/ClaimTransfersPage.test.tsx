@@ -3,13 +3,17 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { setClaimMainPasses } from '../lib/claimMainPasses'
 import { planClaimTransfers, type ClaimTransferInput, type ClaimTransferResult } from '../lib/claimTransfers'
-import { createEmptyData, exportTrackerData } from '../lib/storage'
+import { createEmptyData, exportTrackerData, importTrackerData } from '../lib/storage'
 import type { RaxTrackerData } from '../types/rax'
 import ClaimTransfersPage from './ClaimTransfersPage'
 
 let data: RaxTrackerData
-vi.mock('../context/RaxDataContext', () => ({ useRaxData: () => ({ data, storageReady: true }) }))
+vi.mock('../context/RaxDataContext', () => ({ useRaxData: () => ({
+  data, storageReady: true,
+  setClaimMainPasses: (ids: string[], keep: boolean) => { data = setClaimMainPasses(data, ids, keep) },
+}) }))
 
 let container: HTMLDivElement
 let root: Root
@@ -31,10 +35,14 @@ function button(label: string) {
   return [...container.querySelectorAll('button')].find(element => element.textContent === label)!
 }
 
-function choose(name: string, label: string) {
-  const select = container.querySelector<HTMLSelectElement>(`select[aria-label^="Plan choice for ${name} ("]`)!
+function chooseAction(label: string) {
+  const select = [...container.querySelectorAll('label')].find(element => element.textContent?.startsWith('Pass action'))!.querySelector('select')!
   select.value = [...select.options].find(option => option.textContent === label)!.value
   select.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+function choice(label: string) {
+  return container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
 }
 
 beforeEach(async () => {
@@ -43,7 +51,9 @@ beforeEach(async () => {
   requests.length = 0
   data = createEmptyData()
   data.settings.proBonusEnabled = false
-  data.cards = ['Alpha', 'Beta', 'Gamma', 'Delta'].map(name => ({ id: name, name, sport: 'NBA', season: '2025-26', notes: '', createdAt: '' }))
+  data.cards = ['Alpha', 'Beta', 'Gamma', 'Delta'].map(name => ({
+    id: name, name, sport: 'NBA', season: '2025-26', rarityLabel: 'Iconic 2', notes: '', createdAt: '',
+  }))
   data.performances = data.cards.map((card, index) => ({ id: card.id, cardId: card.id, claimDay: '2026-01-01', raxEarned: 100 - index * 10, note: '', createdAt: '' }))
   container = document.createElement('div')
   document.body.append(container)
@@ -66,8 +76,10 @@ afterEach(async () => {
 it('previews manual moves and runs auto with per-pass choices and optional alt Pro', async () => {
   const pro = container.querySelector<HTMLInputElement>('input[aria-label="Pro bonus for Second roster"]')!
   expect(pro.checked).toBe(false)
-  await act(async () => choose('Beta', 'Move to Second roster'))
-  await act(async () => choose('Gamma', 'Keep on main'))
+  await act(async () => chooseAction('Move to Second roster'))
+  await act(async () => choice('Move Beta to Second roster').click())
+  await act(async () => chooseAction('Keep on main'))
+  await act(async () => choice('Keep Gamma on main').click())
   await act(async () => button('Preview manual moves').click())
   expect(requests[0]?.automatic).toBe(false)
   expect(container.querySelector('.claim-transfer-moves')?.textContent).toContain('Beta')
@@ -116,7 +128,8 @@ it('uses saved Packs accounts once as soon as they load and can exclude and rest
   await act(async () => root.render(<MemoryRouter><ClaimTransfersPage /></MemoryRouter>))
   expect(container.querySelectorAll('.claim-transfer-account')).toHaveLength(5)
   expect(container.textContent).not.toMatch(/Primary|Shared copy|Account 3/)
-  await act(async () => choose('Beta', 'Move to Shared alt'))
+  await act(async () => chooseAction('Move to Shared alt'))
+  await act(async () => choice('Move Beta to Shared alt').click())
   await act(async () => button('Preview manual moves').click())
   expect(requests[0]?.alts.map(alt => alt.name)).toEqual(['Shared alt', 'Player alt', 'Named alt', 'Second roster'])
   expect(requests[0]?.alts.every(alt => alt.collection.cards.length === 0 && !alt.collection.settings.proBonusEnabled)).toBe(true)
@@ -132,35 +145,75 @@ it('uses saved Packs accounts once as soon as they load and can exclude and rest
   expect(data.packAccountTemplates).toHaveLength(3)
 })
 
-it('keeps high-rarity and personally protected passes on main unless the user overrides them', async () => {
-  const labels = ['Iconic 2', 'Legendary 4', 'Mystic 3', 'Epic 1']
+it('limits moves and the picker to Iconic passes while all rarities still compete for claims', async () => {
+  const labels = ['Iconic 2', 'Legendary 4', 'Iconic 3', 'Epic 1']
   data = { ...data, cards: data.cards.map((card, index) => ({ ...card, rarityLabel: labels[index] })) }
   await act(async () => root.render(<MemoryRouter><ClaimTransfersPage /></MemoryRouter>))
-  await act(async () => choose('Beta', 'Keep on main'))
+  expect(container.querySelectorAll('.claim-transfer-choices input')).toHaveLength(2)
+  expect(choice('Keep Beta on main')).toBeNull()
+  expect(choice('Keep Delta on main')).toBeNull()
+  await act(async () => choice('Keep Alpha on main').click())
   await act(async () => button('Find moves automatically').click())
-  expect(Object.fromEntries(requests[0]!.destinations)).toEqual({ Alpha: 'main', Beta: 'main', Gamma: 'main' })
-  expect(container.querySelector('.claim-transfer-moves')?.textContent).toMatch(/Delta/)
-  expect(container.querySelector('.claim-transfer-moves')?.textContent).not.toMatch(/Alpha|Beta|Gamma/)
-  expect(container.textContent).toContain('2 protected by rarity')
-
-  await act(async () => choose('Gamma', 'Allow in auto'))
-  await act(async () => button('Find moves automatically').click())
-  expect(Object.fromEntries(requests[1]!.destinations)).toEqual({ Alpha: 'main', Beta: 'main' })
+  expect(Object.fromEntries(requests[0]!.destinations)).toEqual({ Alpha: 'main', Beta: 'main', Delta: 'main' })
+  expect(requests[0]?.main.cards).toHaveLength(4)
   expect(container.querySelector('.claim-transfer-moves')?.textContent).toContain('Gamma')
+  expect(container.querySelector('.claim-transfer-moves')?.textContent).not.toMatch(/Alpha|Beta|Delta/)
+  expect(container.querySelector('.claim-transfer-summary')?.textContent).toContain('Combined before190 RAX')
+})
 
-  const protection = [...container.querySelectorAll('label')].find(label => label.textContent?.startsWith('Protect by rarity in auto'))!.querySelector('select')!
+it('applies the selected action to matches across pages while preserving filtered-out choices', async () => {
+  data = { ...data, cards: [
+    ...Array.from({ length: 33 }, (_, index) => ({
+      ...data.cards[0]!, id: `reserve-${index}`, name: `Reserve ${index.toString().padStart(2, '0')}`,
+    })),
+    { ...data.cards[0]!, id: 'hidden', name: 'Hidden' },
+    { ...data.cards[0]!, id: 'legendary', name: 'Reserve Legendary', rarityLabel: 'Legendary 5' },
+  ] }
+  await act(async () => root.render(<MemoryRouter><ClaimTransfersPage /></MemoryRouter>))
+  await act(async () => choice('Keep Hidden on main').click())
+  const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
   await act(async () => {
-    protection.value = 'off'
-    protection.dispatchEvent(new Event('change', { bubbles: true }))
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'reserve')
+    search.dispatchEvent(new Event('input', { bubbles: true }))
   })
-  await act(async () => button('Find moves automatically').click())
-  expect(Object.fromEntries(requests[2]!.destinations)).toEqual({ Beta: 'main' })
+  expect(container.querySelectorAll('.claim-transfer-choices input')).toHaveLength(30)
+  await act(async () => button('Keep all matches').click())
+  expect(Object.keys(data.claimMainPasses ?? {})).toHaveLength(34)
+  expect(data.claimMainPasses).not.toHaveProperty('card:legendary')
+  await act(async () => button('Next').click())
+  expect(choice('Keep Reserve 32 on main').checked).toBe(true)
 
-  await act(async () => {
-    protection.value = 'Mystic'
-    protection.dispatchEvent(new Event('change', { bubbles: true }))
-  })
-  await act(async () => choose('Alpha', 'Move to Second roster'))
+  await act(async () => chooseAction('Move to Second roster'))
+  await act(async () => button('Assign all matches').click())
   await act(async () => button('Preview manual moves').click())
-  expect(container.querySelector('.claim-transfer-moves')?.textContent).toContain('Alpha')
+  expect(requests[0]?.destinations.get('reserve-32')).toBe(requests[0]?.alts[0]?.id)
+  expect(requests[0]?.destinations.get('hidden')).toBe('main')
+  expect(requests[0]?.destinations.get('legendary')).toBe('main')
+  await act(async () => button('Clear matching assignments').click())
+  expect(button('Preview manual moves').disabled).toBe(true)
+  await act(async () => chooseAction('Keep on main'))
+  await act(async () => button('Clear matching keeps').click())
+  expect(data.claimMainPasses).toEqual({ 'card:hidden': true })
+})
+
+it('restores saved keeps from a backup after returning to the planner and lets the user remove them', async () => {
+  const pass = data.cards.find(card => card.id === 'Gamma')!
+  pass.externalKey = '318|2026|NBA'
+  await act(async () => root.render(<MemoryRouter><ClaimTransfersPage /></MemoryRouter>))
+  await act(async () => choice('Keep Gamma on main').click())
+  expect(data.claimMainPasses).toEqual({ 'pass:318|2026|NBA': true })
+
+  await act(async () => chooseAction('Allow saved keeps in auto for this plan'))
+  await act(async () => choice('Allow Gamma in auto for this plan').click())
+  await act(async () => button('Find moves automatically').click())
+  expect(requests[0]?.destinations.has('Gamma')).toBe(false)
+  expect(data.claimMainPasses).toEqual({ 'pass:318|2026|NBA': true })
+
+  data = importTrackerData(exportTrackerData(data))
+  data.cards.find(card => card.id === 'Gamma')!.id = 'reimported-gamma'
+  await act(async () => root.render(<MemoryRouter><ClaimTransfersPage key="return" /></MemoryRouter>))
+  expect(choice('Keep Gamma on main').checked).toBe(true)
+  await act(async () => choice('Keep Gamma on main').click())
+  expect(data.claimMainPasses).toEqual({})
+  expect(choice('Keep Gamma on main').checked).toBe(false)
 })

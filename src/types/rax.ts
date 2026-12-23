@@ -264,6 +264,8 @@ export type RaxTrackerData = {
    * Persisted with the plan; never removes cards from the collection.
    */
   planSoldCardIds?: string[]
+  /** Independent saved Keep on main choices, keyed by imported pass identity or local card ID. */
+  claimMainPasses?: Record<string, true>
   /**
    * Pass keys omitted from If sold rankings / sell analysis baselines
    * (`externalKey`, or `id:<cardId>` when a pass has no external key).
