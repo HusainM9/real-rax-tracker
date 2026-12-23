@@ -2334,9 +2334,10 @@ export default function OptimizationPage() {
             Find passes that improve your claimable RAX. Rank new passes, test upgrades, or focus on a month or day.
           </p>
         </div>
-        <Link className="button" to="/overlaps">
-          View overlaps
-        </Link>
+        <div className="button-row">
+          <Link className="button" to="/claim-planner">Claim planner</Link>
+          <Link className="button" to="/overlaps">View overlaps</Link>
+        </div>
       </section>
 
       <section className="panel optimization-comparison-card" id="recommendation-adjustments" aria-labelledby="optimization-collection-title">

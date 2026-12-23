@@ -1,0 +1,114 @@
+.claim-transfers-heading {
+  align-items: center;
+  padding: 0.5rem 0;
+}
+
+.claim-transfers-heading h1 {
+  margin: 0 0 0.35rem;
+}
+
+.claim-transfer-accounts {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.claim-transfer-account,
+.claim-transfer-add,
+.claim-transfer-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.claim-transfer-account {
+  border: 1px solid #303036;
+  border-radius: 0.65rem;
+  padding: 0.7rem 0.85rem;
+}
+
+.claim-transfer-account > div:first-child {
+  flex: 1 1 9rem;
+  overflow-wrap: anywhere;
+}
+
+.claim-transfer-account small,
+.claim-transfers th small {
+  display: block;
+  font-weight: 400;
+  color: #a1a1aa;
+  margin-top: 0.2rem;
+}
+
+.claim-transfer-add,
+.claim-transfer-filters {
+  align-items: end;
+  margin-top: 0.85rem;
+}
+
+.claim-transfer-add .field,
+.claim-transfer-filters .field:first-child {
+  flex: 1 1 11rem;
+  max-width: 23rem;
+}
+
+.claim-transfer-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.55rem;
+  margin: 0.75rem 0;
+}
+
+.claim-transfer-summary > div {
+  background: #171719;
+  border: 1px solid #303036;
+  border-radius: 0.65rem;
+  padding: 0.7rem 0.85rem;
+}
+
+.claim-transfer-summary span {
+  display: block;
+  color: #a1a1aa;
+  font-size: 0.8rem;
+}
+
+.claim-transfer-summary strong {
+  display: block;
+  font-size: clamp(1rem, 2vw, 1.35rem);
+  margin-top: 0.25rem;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.claim-transfer-note {
+  color: #a1a1aa;
+  font-size: 0.85rem;
+}
+
+.claim-transfer-moves,
+.claim-transfer-pagination {
+  margin-top: 1rem;
+}
+
+.claim-transfers table th[scope='row'] {
+  text-align: left;
+}
+
+.claim-transfers td select {
+  max-width: 100%;
+}
+
+.claim-transfers label.button:focus-within {
+  outline: 2px solid #f0c060;
+  outline-offset: 2px;
+}
+
+@media (max-width: 560px) {
+  .claim-transfers .section-heading {
+    flex-wrap: wrap;
+  }
+
+  .claim-transfer-summary > div {
+    padding: 0.55rem;
+  }
+}

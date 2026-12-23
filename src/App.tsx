@@ -17,6 +17,7 @@ const AdminLoginPage = lazy(() => import('./pages/AdminLoginPage'))
 const AdminPage = lazy(() => import('./pages/AdminPage'))
 const CalendarPage = lazy(() => import('./pages/CalendarPage'))
 const CardsPage = lazy(() => import('./pages/CardsPage'))
+const ClaimTransfersPage = lazy(() => import('./pages/ClaimTransfersPage'))
 const DashboardPage = lazy(() => import('./pages/DashboardPage'))
 const HelpPage = lazy(() => import('./pages/HelpPage'))
 const LoginPage = lazy(() => import('./pages/LoginPage'))
@@ -81,6 +82,7 @@ function createAccountRoutes() {
           <Route path="/otd" element={<OtdPage />} />
           <Route path="/overlap" element={<OverlapsPage />} />
           <Route path="/overlaps" element={<OverlapsPage />} />
+          <Route path="/claim-planner" element={<ClaimTransfersPage />} />
           <Route path="/potential" element={<OptimizationPage />} />
           <Route path="/plan" element={<PlanPage />} />
           <Route path="/packs" element={<PlanPacksPage />} />

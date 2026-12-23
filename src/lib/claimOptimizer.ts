@@ -19,6 +19,8 @@ type IndexedCandidate = Omit<ClaimCandidate, 'status' | 'rankInSport'> & {
   rankInSport?: number
 }
 
+export const GUARANTEED_CLAIMS_PER_SPORT = 2
+
 function byRaxThenName(a: IndexedCandidate, b: IndexedCandidate): number {
   const raxDiff = b.performance.raxEarned - a.performance.raxEarned
   if (raxDiff !== 0) return raxDiff
@@ -127,7 +129,7 @@ export function getValidPerformances(data: RaxTrackerData): ClaimCandidate[] {
   return candidates
 }
 
-export function computeClaimDayResults(data: RaxTrackerData): ClaimDayResult[] {
+export function computeClaimDayResults(data: Pick<RaxTrackerData, 'cards' | 'performances' | 'settings'>): ClaimDayResult[] {
   const cardsById = new Map(data.cards.map((card) => [card.id, card]))
   const candidatesByMonthDay = new Map<string, IndexedCandidate[]>()
 
@@ -207,11 +209,11 @@ export function computeClaimDay(
 /** The shared top-two sport rule, for already-collapsed effective candidates. */
 export function computeSportClaim(sport: Sport, candidates: IndexedCandidate[]): SportClaimResult {
   const ranked = [...candidates].sort(byRaxThenName)
-  const guaranteed = ranked.slice(0, 2).map((candidate, index) => ({
+  const guaranteed = ranked.slice(0, GUARANTEED_CLAIMS_PER_SPORT).map((candidate, index) => ({
     ...toClaimCandidate(candidate), status: 'guaranteed' as const, rankInSport: index + 1,
   }))
-  const overlaps = ranked.slice(2).map((candidate, index) => ({
-    ...toClaimCandidate(candidate), status: 'overlap' as const, rankInSport: index + 3,
+  const overlaps = ranked.slice(GUARANTEED_CLAIMS_PER_SPORT).map((candidate, index) => ({
+    ...toClaimCandidate(candidate), status: 'overlap' as const, rankInSport: index + GUARANTEED_CLAIMS_PER_SPORT + 1,
   }))
   return {
     sport, guaranteed, overlaps,

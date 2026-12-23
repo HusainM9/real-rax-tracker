@@ -116,7 +116,7 @@ export default function CardsPage() {
 
   return (
     <div className="page-stack refresh-page cards-refresh collection-workspace">
-      <section className="collection-heading"><div><p className="eyebrow">Your collection</p><h1>Cards</h1><p>Review your passes and their claimable RAX.</p></div><div className="collection-heading-actions"><Link className="button" to="/entry">Add cards</Link><Link className="button primary" to="/sell">Explore if sold</Link></div></section>
+      <section className="collection-heading"><div><p className="eyebrow">Your collection</p><h1>Cards</h1><p>Review your passes and their claimable RAX.</p></div><div className="collection-heading-actions"><Link className="button" to="/entry">Add cards</Link><Link className="button" to="/claim-planner">Claim planner</Link><Link className="button primary" to="/sell">Explore if sold</Link></div></section>
       <div className="collection-summary"><div><span>Collection</span><strong>{rollup.cards.length.toLocaleString()}</strong><small>passes</small></div><div><span>Showing</span><strong>{sortedCards.length.toLocaleString()}</strong><small>matching filters</small></div><div><span>Sports</span><strong>{rollup.sports.length.toLocaleString()}</strong><small>with entries</small></div></div>
       <CollapsiblePanel
         title="Your cards"

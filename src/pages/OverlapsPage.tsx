@@ -94,7 +94,10 @@ export default function OverlapsPage() {
               <Link to="/potential">Test a card you do not own</Link>
             </p>
           </div>
-          <Link to="/calendar">Calendar</Link>
+          <div className="button-row">
+            <Link className="button primary" to="/claim-planner">Claim planner</Link>
+            <Link to="/calendar">Calendar</Link>
+          </div>
         </div>
       </section>
 
