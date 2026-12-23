@@ -84,6 +84,7 @@ it('previews manual moves and runs auto with per-pass choices and optional alt P
   expect(requests[0]?.automatic).toBe(false)
   expect(container.querySelector('.claim-transfer-moves')?.textContent).toContain('Beta')
   expect(container.querySelector('.claim-transfer-moves')?.textContent).not.toContain('Delta')
+  expect(container.textContent).toContain('Your manual moves reduce Main’s projected claims by 10 RAX.')
 
   await act(async () => pro.click())
   expect(container.querySelector('.claim-transfer-moves')).toBeNull()
@@ -159,6 +160,21 @@ it('limits moves and the picker to Iconic passes while all rarities still compet
   expect(container.querySelector('.claim-transfer-moves')?.textContent).toContain('Gamma')
   expect(container.querySelector('.claim-transfer-moves')?.textContent).not.toMatch(/Alpha|Beta|Delta/)
   expect(container.querySelector('.claim-transfer-summary')?.textContent).toContain('Combined before190 RAX')
+})
+
+it('ships with a three-move limit and can run auto for a specific sport and limit', async () => {
+  const limit = [...container.querySelectorAll('label')].find(label => label.textContent?.startsWith('Auto plan move limit'))!.querySelector('select')!
+  const sport = [...container.querySelectorAll('label')].find(label => label.textContent?.startsWith('Sport for auto'))!.querySelector('select')!
+  expect(limit.value).toBe('3')
+  await act(async () => {
+    limit.value = '1'
+    limit.dispatchEvent(new Event('change', { bubbles: true }))
+    sport.value = 'NBA'
+    sport.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await act(async () => button('Find moves automatically').click())
+  expect(requests[0]).toMatchObject({ autoMoveLimit: 1, autoSport: 'NBA' })
+  expect(container.querySelector('.claim-transfer-moves')?.textContent).toContain('1 move from main')
 })
 
 it('applies the selected action to matches across pages while preserving filtered-out choices', async () => {

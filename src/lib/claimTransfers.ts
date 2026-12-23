@@ -4,6 +4,9 @@ import { computeClaimDayResults, GUARANTEED_CLAIMS_PER_SPORT } from './claimOpti
 import { isTeamPass } from './passKind'
 
 export const MAIN_CLAIM_ACCOUNT = 'main'
+export const CLAIM_AUTO_MOVE_LIMITS = [1, 2, 3, 5] as const
+export const DEFAULT_CLAIM_AUTO_MOVE_LIMIT = 3
+export type ClaimAutoMoveLimit = (typeof CLAIM_AUTO_MOVE_LIMITS)[number]
 export type ClaimTransferCollection = Pick<RaxTrackerData, 'cards' | 'performances' | 'settings'>
 export type ClaimTransferAlt = { id: string; name: string; collection: ClaimTransferCollection }
 export type ClaimTransferInput = {
@@ -12,6 +15,8 @@ export type ClaimTransferInput = {
   /** Missing = available to auto, main = keep, alt id = fixed move. */
   destinations: ReadonlyMap<string, string>
   automatic: boolean
+  autoMoveLimit?: ClaimAutoMoveLimit
+  autoSport?: Sport
 }
 
 export type ClaimTransferResult = {
@@ -103,7 +108,7 @@ function prepareAccount(
 }
 
 function canReceive(account: Account, pass: Pass): boolean {
-  return account.id === MAIN_CLAIM_ACCOUNT || pass.keys.every(key => !account.held.has(key))
+  return pass.keys.every(key => !account.held.has(key))
 }
 
 function changeInClaims(account: Account, pass: Pass, adding: boolean): number {
@@ -127,10 +132,7 @@ function changeInClaims(account: Account, pass: Pass, adding: boolean): number {
 }
 
 function updateAccount(account: Account, pass: Pass, adding: boolean) {
-  // Alts never gain duplicate identities. Main can accept its original passes back.
-  if (account.id !== MAIN_CLAIM_ACCOUNT) {
-    pass.keys.forEach(key => adding ? account.held.add(key) : account.held.delete(key))
-  }
+  if (adding) pass.keys.forEach(key => account.held.add(key))
   for (const { day: key, amount } of pass.earnings) {
     let day = account.days.get(key)
     if (!day) {
@@ -166,48 +168,51 @@ function projectedRax(account: Account): number {
   return total
 }
 
-export function planClaimTransfers({ main, alts, destinations, automatic }: ClaimTransferInput): ClaimTransferResult {
+export function planClaimTransfers({
+  main, alts, destinations, automatic, autoMoveLimit = DEFAULT_CLAIM_AUTO_MOVE_LIMIT, autoSport,
+}: ClaimTransferInput): ClaimTransferResult {
   const passes = new Map<string, Pass>()
   const mainAccount = prepareAccount(MAIN_CLAIM_ACCOUNT, 'Main', main, passes)
   const accounts = [mainAccount, ...alts.map(alt => prepareAccount(alt.id, alt.name, alt.collection))]
   const accountById = new Map(accounts.map(account => [account.id, account]))
   const conflicts: ClaimTransferResult['conflicts'] = []
+  let remainingMoves: number = autoMoveLimit
 
   for (const [cardId, destination] of destinations) {
     const pass = passes.get(cardId)
     const account = accountById.get(destination)
     if (!pass || !account || account === mainAccount) continue
-    if (canReceive(account, pass)) movePass(pass, account)
-    else conflicts.push({ cardId, destination })
+    if (canReceive(account, pass)) {
+      movePass(pass, account)
+      remainingMoves -= 1
+    } else conflicts.push({ cardId, destination })
   }
 
-  if (automatic && alts.length > 0) {
+  if (automatic && remainingMoves > 0 && alts.length > 0) {
     const eligible = [...passes.values()]
-      .filter(pass => pass.earnings.length > 0 && !destinations.has(pass.card.id))
+      .filter(pass => pass.earnings.length > 0 && !destinations.has(pass.card.id) && (!autoSport || pass.card.sport === autoSport))
       .sort((a, b) => b.overlap - a.overlap || a.card.name.localeCompare(b.card.name) || a.card.id.localeCompare(b.card.id))
-    // Start with the greatest overlaps, then revisit assignments until no single move helps.
-    // Running in a worker lets large collections be analyzed without blocking the controls.
-    let improved: boolean
-    do {
-      improved = false
+    const altAccounts = accounts.slice(1)
+    // Choose the largest available gain one move at a time. A removal can only lower
+    // Main's claims, so a zero delta protects every day, including Main's Pro bonus.
+    while (remainingMoves > 0) {
+      let best: { pass: Pass; account: Account } | undefined
+      let bestGain = IMPROVEMENT_EPSILON
       for (const pass of eligible) {
-        const loss = changeInClaims(pass.account, pass, false)
-        let best = pass.account
-        let bestGain = IMPROVEMENT_EPSILON
-        for (const account of accounts) {
-          if (account === pass.account || !canReceive(account, pass)) continue
-          const gain = loss + changeInClaims(account, pass, true)
+        if (pass.account !== mainAccount || changeInClaims(mainAccount, pass, false) < 0) continue
+        for (const account of altAccounts) {
+          if (!canReceive(account, pass)) continue
+          const gain = changeInClaims(account, pass, true)
           if (gain > bestGain) {
-            best = account
+            best = { pass, account }
             bestGain = gain
           }
         }
-        if (best !== pass.account) {
-          movePass(pass, best)
-          improved = true
-        }
       }
-    } while (improved)
+      if (!best) break
+      movePass(best.pass, best.account)
+      remainingMoves -= 1
+    }
   }
 
   const moves = [...passes.values()]
