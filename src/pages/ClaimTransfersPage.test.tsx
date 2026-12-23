@@ -45,6 +45,12 @@ function choice(label: string) {
   return container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
 }
 
+function enterBudget(value: string) {
+  const input = container.querySelector<HTMLInputElement>('input[type="number"]')!
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   vi.stubGlobal('Worker', TestWorker)
@@ -91,6 +97,11 @@ it('previews manual moves and runs auto with per-pass choices and optional alt P
   await act(async () => button('Find moves automatically').click())
   expect(requests[1]?.automatic).toBe(true)
   expect(requests[1]?.alts[0]?.collection.settings.proBonusEnabled).toBe(true)
+  expect(container.textContent).toContain('Your manual picks exceed the Main RAX loss budget.')
+  expect(container.querySelector('.claim-transfer-moves')?.textContent).not.toContain('Delta')
+
+  await act(async () => enterBudget('10'))
+  await act(async () => button('Find moves automatically').click())
   const moves = container.querySelector('.claim-transfer-moves')?.textContent
   expect(moves).toContain('Beta')
   expect(moves).toContain('Delta')
@@ -162,19 +173,20 @@ it('limits moves and the picker to Iconic passes while all rarities still compet
   expect(container.querySelector('.claim-transfer-summary')?.textContent).toContain('Combined before190 RAX')
 })
 
-it('ships with a three-move limit and can run auto for a specific sport and limit', async () => {
-  const limit = [...container.querySelectorAll('label')].find(label => label.textContent?.startsWith('Auto plan move limit'))!.querySelector('select')!
+it('ships with zero Main RAX loss and can run auto for a specific sport and budget', async () => {
+  const budget = container.querySelector<HTMLInputElement>('input[type="number"]')!
   const sport = [...container.querySelectorAll('label')].find(label => label.textContent?.startsWith('Sport for auto'))!.querySelector('select')!
-  expect(limit.value).toBe('3')
+  expect(budget.value).toBe('0')
+  await act(async () => enterBudget('-1'))
+  expect(button('Find moves automatically').disabled).toBe(true)
   await act(async () => {
-    limit.value = '1'
-    limit.dispatchEvent(new Event('change', { bubbles: true }))
+    enterBudget('15')
     sport.value = 'NBA'
     sport.dispatchEvent(new Event('change', { bubbles: true }))
   })
   await act(async () => button('Find moves automatically').click())
-  expect(requests[0]).toMatchObject({ autoMoveLimit: 1, autoSport: 'NBA' })
-  expect(container.querySelector('.claim-transfer-moves')?.textContent).toContain('1 move from main')
+  expect(requests[0]).toMatchObject({ mainLossBudget: 15, autoSport: 'NBA' })
+  expect(container.querySelector('.claim-transfer-moves')?.textContent).toContain('2 moves from main')
 })
 
 it('applies the selected action to matches across pages while preserving filtered-out choices', async () => {

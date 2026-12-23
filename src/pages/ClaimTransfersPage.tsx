@@ -5,10 +5,7 @@ import { claimMainPassKey } from '../lib/claimMainPasses'
 import { claimAccountsFromPacks } from '../lib/claimPackAccounts'
 import { monthDayKeyFromClaimDay } from '../lib/claimDayKey'
 import {
-  CLAIM_AUTO_MOVE_LIMITS,
-  DEFAULT_CLAIM_AUTO_MOVE_LIMIT,
   MAIN_CLAIM_ACCOUNT,
-  type ClaimAutoMoveLimit,
   type ClaimTransferAlt,
   type ClaimTransferCollection,
   type ClaimTransferInput,
@@ -51,7 +48,7 @@ export default function ClaimTransfersPage() {
   const [altName, setAltName] = useState('')
   const [passChoices, setPassChoices] = useState(new Map<string, string>())
   const [selectedAction, setSelectedAction] = useState(MAIN_CLAIM_ACCOUNT)
-  const [autoMoveLimit, setAutoMoveLimit] = useState<ClaimAutoMoveLimit>(DEFAULT_CLAIM_AUTO_MOVE_LIMIT)
+  const [lossBudgetInput, setLossBudgetInput] = useState('0')
   const [autoSport, setAutoSport] = useState<Sport | ''>('')
   const [search, setSearch] = useState('')
   const [sport, setSport] = useState('')
@@ -129,7 +126,10 @@ export default function ClaimTransfersPage() {
     before: total.before + account.before, after: total.after + account.after,
   }), { before: 0, after: 0 })
   const mainResult = result?.plan.accounts.find(account => account.id === MAIN_CLAIM_ACCOUNT)
-  const mainLoss = mainResult ? Math.round(mainResult.before) - Math.round(mainResult.after) : 0
+  const mainLoss = mainResult ? Math.max(0, Math.round(mainResult.before) - Math.round(mainResult.after)) : 0
+  const mainLossBudget = Number(lossBudgetInput)
+  const budgetIsValid = Number.isSafeInteger(mainLossBudget) && mainLossBudget >= 0
+  const manualMainLoss = result?.plan.manualMainLoss ?? 0
   const hasAutoMoves = result?.plan.moves.some(move => !move.fixed)
 
   function cancelRun() {
@@ -221,9 +221,10 @@ export default function ClaimTransfersPage() {
   }
 
   function run(automatic: boolean) {
+    if (automatic && !budgetIsValid) return
     invalidateResult()
     setRunning(true)
-    const request: ClaimTransferInput = { main, alts, destinations, automatic, autoMoveLimit, autoSport: autoSport || undefined }
+    const request: ClaimTransferInput = { main, alts, destinations, automatic, mainLossBudget, autoSport: autoSport || undefined }
     try {
       const worker = new Worker(new URL('../lib/claimTransfers.worker.ts', import.meta.url), { type: 'module' })
       workerRef.current = worker
@@ -250,7 +251,7 @@ export default function ClaimTransfersPage() {
   return (
     <div className="page-stack refresh-page claim-transfers">
       <header className="section-heading claim-transfers-heading">
-        <div><h1>Claim planner</h1><p>Move surplus Iconics to alts while preserving Main’s projected OTD claims.</p></div>
+        <div><h1>Claim planner</h1><p>Move surplus Iconics to alts within your Main RAX loss budget.</p></div>
         <div className="button-row">
           <a className="button" href="#claim-transfer-choices">Choose Iconics</a>
           <Link to="/overlaps">View overlaps</Link>
@@ -310,7 +311,7 @@ export default function ClaimTransfersPage() {
           <div><h2 id="claim-transfer-results">Transfer plan</h2><p>{eligibleCount} Iconics available for auto · {fixedCount} assigned by you</p></div>
           <div className="button-row">
             <button className="button" type="button" onClick={() => run(false)} disabled={planLocked || fixedCount === 0}>Preview manual moves</button>
-            <button className="button primary" type="button" onClick={() => run(true)} disabled={planLocked || alts.length === 0 || eligibleCount + fixedCount === 0}>Find moves automatically</button>
+            <button className="button primary" type="button" onClick={() => run(true)} disabled={planLocked || !budgetIsValid || alts.length === 0 || eligibleCount + fixedCount === 0}>Find moves automatically</button>
             {running ? <button className="button" type="button" onClick={cancelRun}>Cancel</button> : null}
           </div>
         </div>
@@ -321,23 +322,23 @@ export default function ClaimTransfersPage() {
           }}>
             <option value="">All sports</option>{availableSports.map(option => <option key={option}>{option}</option>)}
           </select></label>
-          <label className="field"><span>Auto plan move limit</span><select value={autoMoveLimit} disabled={planLocked} onChange={event => {
-            invalidateResult()
-            setAutoMoveLimit(CLAIM_AUTO_MOVE_LIMITS.find(limit => String(limit) === event.target.value) ?? DEFAULT_CLAIM_AUTO_MOVE_LIMIT)
-          }}>
-            {CLAIM_AUTO_MOVE_LIMITS.map(limit => <option key={limit} value={limit}>{limit}</option>)}
-          </select></label>
+          <label className="field"><span>Max Main RAX loss</span><input type="number" min="0" step="1" placeholder="0"
+            value={lossBudgetInput} disabled={planLocked} aria-invalid={!budgetIsValid} onChange={event => {
+              invalidateResult()
+              setLossBudgetInput(event.target.value)
+            }} /></label>
         </div>
-        <p className="claim-transfer-note">Automatic moves preserve Main’s projected RAX, including Pro. Any manual picks count toward the auto plan’s move limit.</p>
+        <p className="claim-transfer-note">At 0 RAX, auto can suggest any number of moves that preserve Main’s claims, including Pro. Manual picks count toward the budget.</p>
+        {!budgetIsValid ? <p role="alert">Enter a whole number of RAX, zero or higher.</p> : null}
         {!result && alts.length === 0 ? <p className="empty">Add an alt to start planning moves.</p> : null}
         {running ? <p role="status">Calculating moves…</p> : null}
         {result && combined ? (
           <>
-            {mainLoss > 0 ? <p className="sale-negative" role="status">Your manual moves reduce Main’s projected claims by {formatRax(mainLoss)} RAX.</p> : null}
+            {Math.round(manualMainLoss) > 0 ? <p className="sale-negative" role="status">Your manual moves reduce Main’s projected claims by {formatRax(manualMainLoss)} RAX.</p> : null}
             <div className="claim-transfer-summary" aria-live="polite">
+              <div><span>Main RAX loss</span><strong>{formatRax(mainLoss)} RAX</strong></div>
               <div><span>Combined before</span><strong>{formatRax(combined.before)} RAX</strong></div>
-              <div><span>Combined after</span><strong>{formatRax(combined.after)} RAX</strong></div>
-              <div><span>Net change</span><strong>{formatSignedRax(combined.after - combined.before)} RAX</strong></div>
+              <div><span>Combined after</span><strong>{formatRax(combined.after)} RAX</strong><span>{formatSignedRax(combined.after - combined.before)} RAX net</span></div>
             </div>
             <div className="table-wrap"><table>
               <thead><tr><th scope="col">Account</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Change</th></tr></thead>
@@ -360,9 +361,9 @@ export default function ClaimTransfersPage() {
                 </table></div>
               </div>
             ) : null}
-            {result.automatic && !hasAutoMoves ? <p className="empty">{result.plan.moves.length >= autoMoveLimit
-              ? 'Your manual moves fill the auto plan’s move limit.'
-              : 'No surplus moves found that improve alt claims while preserving Main’s claims.'}</p> : null}
+            {result.automatic && !hasAutoMoves ? <p className="empty">{manualMainLoss > mainLossBudget
+              ? 'Your manual picks exceed the Main RAX loss budget. Adjust those picks or raise the budget to run auto.'
+              : 'No more moves improve combined claims within the Main RAX loss budget.'}</p> : null}
             {!result.automatic && result.plan.moves.length === 0 ? <p className="empty">No manual moves could be applied.</p> : null}
           </>
         ) : null}

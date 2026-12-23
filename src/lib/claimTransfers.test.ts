@@ -38,7 +38,7 @@ it('spreads surplus claims across alts without giving up Main claims or touching
   expect(main.cards).toHaveLength(7)
 })
 
-it('chooses at most three surplus moves by default, protects Main Pro and can focus on one sport', () => {
+it('protects Main Pro while taking every beneficial surplus move, and can focus on one sport', () => {
   const main = collection([
     ...[120, 110, 105, 90, 80].map(amount => ({ name: `NBA ${amount}`, amounts: [amount] })),
     ...[100, 97, 92, 85, 75].map(amount => ({ name: `NHL ${amount}`, sport: 'NHL' as const, amounts: [amount] })),
@@ -47,11 +47,11 @@ it('chooses at most three surplus moves by default, protects Main Pro and can fo
     main, alts: [{ id: 'alt', name: 'Alt', collection: collection([]) }], destinations: new Map(), automatic: true,
   }
   const result = planClaimTransfers(input)
-  expect(result.moves.map(move => move.cardId)).toEqual(['NBA 90', 'NHL 85', 'NHL 92'])
+  expect(result.moves.map(move => move.cardId)).toEqual(['NBA 80', 'NBA 90', 'NHL 85', 'NHL 92'])
   expect(result.accounts[0]).toMatchObject({ before: 532, after: 532 })
 
-  const focused = planClaimTransfers({ ...input, autoSport: 'NBA', autoMoveLimit: 1 })
-  expect(focused.moves.map(move => move.cardId)).toEqual(['NBA 90'])
+  const focused = planClaimTransfers({ ...input, autoSport: 'NBA' })
+  expect(focused.moves.map(move => move.cardId)).toEqual(['NBA 80', 'NBA 90'])
   expect(focused.accounts[0]?.after).toBe(532)
 })
 
@@ -61,21 +61,52 @@ it('keeps a pass that would cost Main on one day even when it has excess on anot
     { name: 'Mixed', amounts: [80, 96] }, { name: 'Surplus', amounts: [70, 25] },
   ])
   const result = planClaimTransfers({ main, alts: [{ id: 'alt', name: 'Alt', collection: collection([]) }],
-    destinations: new Map(), automatic: true, autoMoveLimit: 5 })
+    destinations: new Map(), automatic: true })
   expect(result.moves.map(move => move.cardId)).toEqual(['Surplus'])
   expect(result.accounts[0]).toMatchObject({ before: 386, after: 386 })
 })
 
-it('counts applied manual moves toward the auto limit and makes no further Main loss', () => {
+it('counts manual losses in the budget and preserves manual-only previews', () => {
   const main = collection([100, 90, 80, 70].map(amount => ({ name: `Pass ${amount}`, amounts: [amount] })))
   const input: ClaimTransferInput = {
     main, alts: [{ id: 'alt', name: 'Alt', collection: collection([]) }],
     destinations: new Map([['Pass 100', 'alt']]), automatic: true,
   }
-  expect(planClaimTransfers({ ...input, autoMoveLimit: 1 }).moves.map(move => move.cardId)).toEqual(['Pass 100'])
-  const result = planClaimTransfers({ ...input, autoMoveLimit: 2 })
+  const overBudget = planClaimTransfers(input)
+  expect(overBudget.moves.map(move => move.cardId)).toEqual(['Pass 100'])
+  expect(overBudget.manualMainLoss).toBe(20)
+  expect(planClaimTransfers({ ...input, automatic: false }).moves).toEqual(overBudget.moves)
+  const result = planClaimTransfers({ ...input, mainLossBudget: 20 })
   expect(result.moves.map(move => [move.cardId, move.fixed])).toEqual([['Pass 100', true], ['Pass 70', false]])
   expect(result.accounts[0]).toMatchObject({ before: 190, after: 170 })
+})
+
+it('can shed more than five passes with zero Main loss', () => {
+  const main = collection((['NBA', 'NHL'] as const).flatMap(sport =>
+    [140, 130, 120, 110, 100, 90, 80, 70].map(amount => ({ name: `${sport} ${amount}`, sport, amounts: [amount] })),
+  ))
+  const alts = ['First', 'Second', 'Third'].map(name => ({ id: name, name, collection: collection([]) }))
+  const result = planClaimTransfers({ main, alts, destinations: new Map(), automatic: true })
+  expect(result.moves).toHaveLength(12)
+  expect(result.accounts[0]).toMatchObject({ before: 540, after: 540 })
+})
+
+it('spends the chosen Main RAX budget across sports and prefers smaller losses for equal net gains', () => {
+  const main = collection([
+    ...[100, 90, 80].map(amount => ({ name: `NBA ${amount}`, amounts: [amount] })),
+    ...[120, 110, 100].map(amount => ({ name: `NHL ${amount}`, sport: 'NHL' as const, amounts: [amount] })),
+  ])
+  const alt = collection([{ name: 'NBA 80', amounts: [80] }, { name: 'NHL 100', sport: 'NHL', amounts: [100] }])
+  const input: ClaimTransferInput = {
+    main, alts: [{ id: 'alt', name: 'Alt', collection: alt }], destinations: new Map(), automatic: true,
+  }
+  expect(planClaimTransfers({ ...input, mainLossBudget: 9 }).moves).toEqual([])
+  const result = planClaimTransfers({ ...input, mainLossBudget: 15 })
+  expect(result.moves.map(move => move.cardId)).toEqual(['NHL 110'])
+  expect(result.accounts[0]).toMatchObject({ before: 420, after: 410 })
+  const larger = planClaimTransfers({ ...input, mainLossBudget: 20 })
+  expect(larger.moves.map(move => move.cardId)).toEqual(['NBA 90', 'NHL 110'])
+  expect(larger.accounts[0]?.after).toBe(400)
 })
 
 it('uses the destination Pro toggle independently and finds gains against existing alt passes', () => {

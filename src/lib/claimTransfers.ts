@@ -4,9 +4,6 @@ import { computeClaimDayResults, GUARANTEED_CLAIMS_PER_SPORT } from './claimOpti
 import { isTeamPass } from './passKind'
 
 export const MAIN_CLAIM_ACCOUNT = 'main'
-export const CLAIM_AUTO_MOVE_LIMITS = [1, 2, 3, 5] as const
-export const DEFAULT_CLAIM_AUTO_MOVE_LIMIT = 3
-export type ClaimAutoMoveLimit = (typeof CLAIM_AUTO_MOVE_LIMITS)[number]
 export type ClaimTransferCollection = Pick<RaxTrackerData, 'cards' | 'performances' | 'settings'>
 export type ClaimTransferAlt = { id: string; name: string; collection: ClaimTransferCollection }
 export type ClaimTransferInput = {
@@ -15,7 +12,8 @@ export type ClaimTransferInput = {
   /** Missing = available to auto, main = keep, alt id = fixed move. */
   destinations: ReadonlyMap<string, string>
   automatic: boolean
-  autoMoveLimit?: ClaimAutoMoveLimit
+  /** Maximum projected RAX Main may lose across the full automatic plan, including manual picks. */
+  mainLossBudget?: number
   autoSport?: Sport
 }
 
@@ -23,6 +21,7 @@ export type ClaimTransferResult = {
   accounts: { id: string; name: string; before: number; after: number }[]
   moves: { cardId: string; destination: string; fixed: boolean }[]
   conflicts: { cardId: string; destination: string }[]
+  manualMainLoss: number
 }
 
 type Earnings = { day: string; amount: number }[]
@@ -41,6 +40,14 @@ type Pass = {
   earnings: Earnings
   overlap: number
   account: Account
+}
+type MoveProposal = {
+  pass: Pass
+  account: Account
+  mainLoss: number
+  netGain: number
+  revision: number
+  order: number
 }
 
 const BONUS_INDEX = GUARANTEED_CLAIMS_PER_SPORT
@@ -168,50 +175,83 @@ function projectedRax(account: Account): number {
   return total
 }
 
+function scoreMove(
+  pass: Pass, main: Account, alts: Account[], remainingBudget: number, revision: number, order: number,
+): MoveProposal | undefined {
+  const mainLoss = -changeInClaims(main, pass, false)
+  if (mainLoss > remainingBudget) return undefined
+
+  let best: Account | undefined
+  let netGain = IMPROVEMENT_EPSILON
+  for (const account of alts) {
+    if (!canReceive(account, pass)) continue
+    const gain = changeInClaims(account, pass, true) - mainLoss
+    if (gain > netGain) {
+      best = account
+      netGain = gain
+    }
+  }
+  if (best) return { pass, account: best, mainLoss, netGain, revision, order }
+}
+
+function compareMoveProposals(a: MoveProposal, b: MoveProposal): number {
+  return a.netGain - b.netGain || b.mainLoss - a.mainLoss || b.order - a.order
+}
+
+function insertMoveProposal(queue: MoveProposal[], proposal: MoveProposal) {
+  let start = 0
+  let end = queue.length
+  while (start < end) {
+    const middle = Math.floor((start + end) / 2)
+    if (compareMoveProposals(queue[middle]!, proposal) < 0) start = middle + 1
+    else end = middle
+  }
+  queue.splice(start, 0, proposal)
+}
+
 export function planClaimTransfers({
-  main, alts, destinations, automatic, autoMoveLimit = DEFAULT_CLAIM_AUTO_MOVE_LIMIT, autoSport,
+  main, alts, destinations, automatic, mainLossBudget = 0, autoSport,
 }: ClaimTransferInput): ClaimTransferResult {
   const passes = new Map<string, Pass>()
   const mainAccount = prepareAccount(MAIN_CLAIM_ACCOUNT, 'Main', main, passes)
   const accounts = [mainAccount, ...alts.map(alt => prepareAccount(alt.id, alt.name, alt.collection))]
   const accountById = new Map(accounts.map(account => [account.id, account]))
   const conflicts: ClaimTransferResult['conflicts'] = []
-  let remainingMoves: number = autoMoveLimit
+  let manualMainLoss = 0
 
   for (const [cardId, destination] of destinations) {
     const pass = passes.get(cardId)
     const account = accountById.get(destination)
     if (!pass || !account || account === mainAccount) continue
     if (canReceive(account, pass)) {
+      manualMainLoss -= changeInClaims(mainAccount, pass, false)
       movePass(pass, account)
-      remainingMoves -= 1
     } else conflicts.push({ cardId, destination })
   }
 
-  if (automatic && remainingMoves > 0 && alts.length > 0) {
+  const budget = Number.isFinite(mainLossBudget) && mainLossBudget >= 0 ? mainLossBudget : 0
+  let remainingBudget = budget - manualMainLoss
+  if (automatic && remainingBudget >= 0 && alts.length > 0) {
     const eligible = [...passes.values()]
       .filter(pass => pass.earnings.length > 0 && !destinations.has(pass.card.id) && (!autoSport || pass.card.sport === autoSport))
       .sort((a, b) => b.overlap - a.overlap || a.card.name.localeCompare(b.card.name) || a.card.id.localeCompare(b.card.id))
     const altAccounts = accounts.slice(1)
-    // Choose the largest available gain one move at a time. A removal can only lower
-    // Main's claims, so a zero delta protects every day, including Main's Pro bonus.
-    while (remainingMoves > 0) {
-      let best: { pass: Pass; account: Account } | undefined
-      let bestGain = IMPROVEMENT_EPSILON
-      for (const pass of eligible) {
-        if (pass.account !== mainAccount || changeInClaims(mainAccount, pass, false) < 0) continue
-        for (const account of altAccounts) {
-          if (!canReceive(account, pass)) continue
-          const gain = changeInClaims(account, pass, true)
-          if (gain > bestGain) {
-            best = { pass, account }
-            bestGain = gain
-          }
-        }
+    let revision = 0
+    const queue = eligible.map((pass, order) => scoreMove(pass, mainAccount, altAccounts, remainingBudget, revision, order))
+      .filter((proposal): proposal is MoveProposal => proposal !== undefined)
+      .sort(compareMoveProposals)
+    // Removing Main cards can only make later removals cost more. Adding cards to
+    // alts can only reduce later gains. Cached scores therefore bound future scores.
+    while (queue.length > 0) {
+      const proposal = queue.pop()!
+      if (proposal.revision !== revision) {
+        const updated = scoreMove(proposal.pass, mainAccount, altAccounts, remainingBudget, revision, proposal.order)
+        if (updated) insertMoveProposal(queue, updated)
+        continue
       }
-      if (!best) break
-      movePass(best.pass, best.account)
-      remainingMoves -= 1
+      movePass(proposal.pass, proposal.account)
+      remainingBudget -= proposal.mainLoss
+      revision += 1
     }
   }
 
@@ -225,5 +265,6 @@ export function planClaimTransfers({
     })),
     moves,
     conflicts,
+    manualMainLoss,
   }
 }
