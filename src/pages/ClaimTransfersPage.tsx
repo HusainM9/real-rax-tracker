@@ -318,7 +318,7 @@ export default function ClaimTransfersPage() {
               setLossBudgetInput(event.target.value)
             }} /></label>
         </div>
-        <p className="claim-transfer-note">At 0 RAX, auto can suggest any number of moves that preserve Main’s claims, including Pro. Manual picks count toward the budget.</p>
+        <p className="claim-transfer-note">Auto compares plans by combined net gain and prefers less Main loss on ties. Manual picks count toward the limit. At 0 RAX, auto protects Main’s claims, including Pro.</p>
         {!budgetIsValid ? <p role="alert">Enter a whole number of RAX, zero or higher.</p> : null}
         {!result && alts.length === 0 ? <p className="empty">Add an alt to start planning moves.</p> : null}
         {running ? <p role="status">Calculating moves…</p> : null}

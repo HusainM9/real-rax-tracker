@@ -41,6 +41,10 @@ export default function ClaimTransferOverview({ plan, automatic, mainLossBudget,
         <div><span>Combined before</span><strong>{formatRax(combined.before)} RAX</strong></div>
         <div><span>Combined after</span><strong>{formatRax(combined.after)} RAX</strong><span>{formatSignedRax(combined.after - combined.before)} RAX net</span></div>
       </div>
+      {automatic && plan.lowerBudget ? <p className="claim-transfer-note">
+        At a {formatRax(plan.lowerBudget.budget)} RAX limit, net gain is {formatSignedRax(plan.lowerBudget.netGain)} RAX.{' '}
+        {formatRax(mainLoss - plan.lowerBudget.mainLoss)} more RAX from Main adds {formatSignedRax(combined.after - combined.before - plan.lowerBudget.netGain)} RAX net.
+      </p> : null}
       <div className="table-wrap"><table aria-label="Claimable RAX by account">
         <thead><tr><th scope="col">Account</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Change</th></tr></thead>
         <tbody>{plan.accounts.map(account => <tr key={account.id}>

@@ -20,6 +20,104 @@ function collection(passes: FixturePass[], proBonusEnabled = false): ClaimTransf
 
 const rax = (data: ClaimTransferCollection) => computeClaimDayResults(data).reduce((total, day) => total + day.totalClaimableRax, 0)
 
+const net = (plan: ReturnType<typeof planClaimTransfers>) =>
+  plan.accounts.reduce((sum, account) => sum + account.after - account.before, 0)
+
+// A protected leader and backup on independent days make each upgrade's
+// Main loss and combined gain hand-checkable.
+function competingMoves(bigGain = 100, firstGain = 65): ClaimTransferInput {
+  const passes: FixturePass[] = []
+  const destinations = new Map<string, string>()
+  function addOption(name: string, day: string, loss: number, gain: number) {
+    const dates = [day]
+    passes.push({ name, amounts: [gain + loss], dates })
+    for (const [kind, amount] of [['Leader', gain + loss + 1], ['Backup', gain]] as const) {
+      const fixed = `${kind} ${name}`
+      passes.push({ name: fixed, amounts: [amount], dates })
+      destinations.set(fixed, MAIN_CLAIM_ACCOUNT)
+    }
+  }
+  addOption('Big', '2025-01-01', 10, bigGain)
+  addOption('First', '2025-01-02', 4, firstGain)
+  addOption('Second', '2025-01-03', 4, 65)
+  return { main: collection(passes), alts: [{ id: 'alt', name: 'Alt', collection: collection([]) }], destinations, automatic: true }
+}
+
+it('keeps a better cheap combination available when the budget unlocks a bigger single gain', () => {
+  const input = competingMoves()
+  const results = Array.from({ length: 19 }, (_, mainLossBudget) => planClaimTransfers({ ...input, mainLossBudget }))
+  expect(net(results[8]!)).toBe(130)
+  expect(net(results[10]!)).toBe(130)
+  expect(net(results[18]!)).toBe(230)
+  expect(results[18]!.lowerBudget).toEqual({ budget: 9, mainLoss: 8, netGain: 130 })
+  for (const [limit, plan] of results.entries()) {
+    expect(plan.accounts[0]!.before - plan.accounts[0]!.after).toBeLessThanOrEqual(limit)
+    if (limit > 0) expect(net(plan)).toBeGreaterThanOrEqual(net(results[limit - 1]!))
+  }
+})
+
+it('uses the smaller Main loss for equal net and accounts for fixed moves in both projections', () => {
+  const input = competingMoves(130)
+  const tied = planClaimTransfers({ ...input, mainLossBudget: 10 })
+  expect(net(tied)).toBe(130)
+  expect(tied.accounts[0]!.before - tied.accounts[0]!.after).toBe(8)
+
+  const destinations = new Map(input.destinations).set('First', 'alt')
+  const fixed = planClaimTransfers({ ...input, destinations, mainLossBudget: 18 })
+  expect(fixed.manualMainLoss).toBe(4)
+  expect(fixed.lowerBudget).toEqual({ budget: 11, mainLoss: 8, netGain: 130 })
+  expect(net(fixed)).toBe(260)
+})
+
+it('keeps net monotone on a large pool when a higher limit unlocks a costly move', () => {
+  const input = competingMoves()
+  for (let i = 0; i < 25; i++) {
+    const fixedDay = [`2025-02-${String(i + 1).padStart(2, '0')}`]
+    const extras = collection([10, 9, 7].map(amount => ({
+      name: `Extra ${i} ${amount}`, amounts: [amount], dates: fixedDay,
+    })))
+    input.main.cards.push(...extras.cards)
+    input.main.performances.push(...extras.performances)
+  }
+  const plans = Array.from({ length: 19 }, (_, mainLossBudget) => planClaimTransfers({ ...input, mainLossBudget }))
+  expect(net(plans[8]!)).toBe(305)
+  expect(net(plans[10]!)).toBe(305)
+  expect(plans[10]!.accounts[0]!.before - plans[10]!.accounts[0]!.after).toBe(8)
+  for (const [limit, plan] of plans.entries()) {
+    expect(plan.accounts[0]!.before - plan.accounts[0]!.after).toBeLessThanOrEqual(limit)
+    if (limit) expect(net(plan)).toBeGreaterThanOrEqual(net(plans[limit - 1]!))
+  }
+})
+
+it('can still afford a valuable upgrade when the larger search paths hit an expensive move', () => {
+  const input = competingMoves(10_000, 165)
+  const destinations = new Map(input.destinations)
+  for (let i = 0; i < 15; i++) {
+    const extra = collection([100, 2, 1].map(amount => ({
+      name: `Pass ${i} ${amount}`, amounts: [amount], dates: [`2025-03-${String(i + 1).padStart(2, '0')}`],
+    })))
+    input.main.cards.push(...extra.cards)
+    input.main.performances.push(...extra.performances)
+    for (const card of extra.cards) {
+      if (!card.name.endsWith(' 2')) destinations.set(card.id, MAIN_CLAIM_ACCOUNT)
+    }
+  }
+  const plan = planClaimTransfers({ ...input, destinations, mainLossBudget: 4 })
+  expect(net(plan)).toBe(165)
+  expect(net(planClaimTransfers({ ...input, destinations, mainLossBudget: 5 }))).toBe(166)
+  expect(net(planClaimTransfers({ ...input, destinations, mainLossBudget: 6 }))).toBe(167)
+})
+
+it('reserves a scarce alt slot for a pass with no other destination', () => {
+  const main = collection([150, 140, 100, 90].map(amount => ({ name: `Pass ${amount}`, amounts: [amount] })))
+  const plan = planClaimTransfers({ main, destinations: new Map(), automatic: true, alts: [
+    { id: 'a', name: 'A', collection: collection([{ name: 'Anchor', amounts: [160] }]) },
+    { id: 'b', name: 'B', collection: collection([{ name: 'Pass 90', amounts: [1] }, { name: 'Leader', amounts: [160] }]) },
+  ] })
+  expect(net(plan)).toBe(189)
+  expect(plan.moves.map(move => [move.cardId, move.destination])).toEqual([['Pass 90', 'a'], ['Pass 100', 'b']])
+})
+
 it('spreads surplus claims across alts without giving up Main claims or touching excluded passes', () => {
   const main = collection([
     ...[100, 90, 80, 70, 60, 50].map((amount, index) => ({ name: `Pass ${index}`, amounts: [amount] })),

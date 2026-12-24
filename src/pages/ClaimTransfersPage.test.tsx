@@ -113,6 +113,22 @@ it('previews manual moves and runs auto with per-pass choices and optional alt P
   expect(moves).not.toContain('Gamma')
 })
 
+it('shows how much extra net the additional Main loss buys compared with a smaller limit', async () => {
+  data.cards.push(...['Anchor', 'Upgrade', 'Reserve'].map(name => ({
+    ...data.cards[0]!, name, id: name, sport: 'NHL' as const,
+  })))
+  data.performances.push(...[200, 110, 100].map((raxEarned, index) => ({
+    ...data.performances[0]!, id: `extra-${index}`, cardId: data.cards[index + 4]!.id, raxEarned,
+  })))
+  data = { ...data, cards: [...data.cards], performances: [...data.performances] }
+  await act(async () => root.render(<MemoryRouter><ClaimTransfersPage /></MemoryRouter>))
+  await act(async () => choice('Keep Reserve on main').click())
+  await act(async () => enterBudget('10'))
+  await act(async () => button('Find moves automatically').click())
+  expect(container.textContent).toContain('At a 5 RAX limit, net gain is +150 RAX.')
+  expect(container.textContent).toContain('10 more RAX from Main adds +100 RAX net.')
+})
+
 it('loads an alt backup without copying its Pro setting or mutating the main collection', async () => {
   const backup = createEmptyData()
   backup.settings.savedUsername = 'alt-user'
